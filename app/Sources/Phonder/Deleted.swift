@@ -5,6 +5,9 @@ import AppKit
 @MainActor
 enum Deleted {
     static let name = "Deleted"
+    /// Items on their way to Deleted. They are hidden meanwhile, even if a folder is listed again
+    /// before the phone has moved them.
+    static var leaving: Set<Node.Key> = []
     private static var last: Task<[UInt64], Never>?
 
     /// Whether this is the Deleted folder or something in it.

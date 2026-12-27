@@ -251,7 +251,8 @@ final class Browser: NSWindowController, NSWindowDelegate, NSMenuItemValidation,
     }
 
     func arrange(_ nodes: [Node]) -> [Node] {
-        let shown = Preference.flag(Preference.showHidden) ? nodes : nodes.filter { !$0.isHidden }
+        let showHidden = Preference.flag(Preference.showHidden)
+        let shown = nodes.filter { (showHidden || !$0.isHidden) && !Deleted.leaving.contains($0.key) }
         return order.sort(shown, foldersFirst: Preference.flag(Preference.foldersFirst))
     }
 
@@ -602,11 +603,13 @@ final class Browser: NSWindowController, NSWindowDelegate, NSMenuItemValidation,
         if nodes.contains(where: Deleted.holds) { return deleteImmediately(sender) }
         // The items leave the window right away. Reloading brings back any that couldn't be moved.
         let gone = Set(nodes.map(\.key))
-        for node in nodes { node.parent?.children?.removeAll { gone.contains($0.key) } }
+        Deleted.leaving.formUnion(gone)
         results.removeAll { gone.contains($0.key) }
         refreshView()
         Task {
             let handles = await Deleted.add(nodes)
+            for node in nodes where handles.count == nodes.count { node.parent?.children?.removeAll { gone.contains($0.key) } }
+            Deleted.leaving.subtract(gone)
             if !isSearching { reloadVisible() } else if handles.count < nodes.count { search() }
             let root = nodes[0].trail[0]
             if nodes.allSatisfy({ $0.key.storage == root.key.storage }),
