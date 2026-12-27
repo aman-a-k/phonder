@@ -30,7 +30,18 @@ final class Browser: NSWindowController, NSWindowDelegate, NSMenuItemValidation,
     var phone: Phone? { folder.flatMap { PhoneStore.shared.phone($0.key.phone) } }
     var fileView: FileView? { content.fileView }
     var focusTarget: NSView? { fileView?.focusTarget }
-    var selected: [Node] { fileView?.selected ?? [] }
+    /// Nothing while the files are covered, so that no command changes something out of sight.
+    var selected: [Node] { isOverview ? [] : fileView?.selected ?? [] }
+    /// Whether the storage overview covers the files.
+    private(set) var isOverview = false
+
+    var groupKey = UserDefaults.standard.string(forKey: Preference.groupKey).flatMap(GroupKey.init) ?? .none {
+        didSet {
+            guard groupKey != oldValue else { return }
+            UserDefaults.standard.set(groupKey.rawValue, forKey: Preference.groupKey)
+            refreshView()
+        }
+    }
 
     var order: Order = {
         let defaults = UserDefaults.standard
@@ -138,8 +149,38 @@ final class Browser: NSWindowController, NSWindowDelegate, NSMenuItemValidation,
         updateStatus()
     }
 
+    /// Shows what takes up space on a phone, and what can go.
+    func showOverview(_ phone: Phone) {
+        guard phone.state == .ready, let root = phone.roots.first else { return }
+        if folder?.key.phone != phone.id { go(to: root) }
+        isOverview = true
+        content.show(OverviewView(model: .of(phone), browser: self), as: "overview-\(phone.id)")
+        updateChrome()
+    }
+
+    private func leaveOverview() {
+        guard isOverview else { return }
+        isOverview = false
+        content.showFiles()
+        updateChrome()
+        focusFiles()
+    }
+
+    @objc func openOverview(_ sender: Any?) {
+        guard let phone = phone ?? PhoneStore.shared.phones.first(where: { $0.state == .ready }) else { return }
+        showOverview(phone)
+    }
+
+    /// Goes to an item's folder and selects it there.
+    func locate(_ node: Node) {
+        guard let parent = node.parent else { return }
+        go(to: parent)
+        Task { await reveal([node.key.handle], in: parent) }
+    }
+
     func showWelcome() {
         stop = nil
+        isOverview = false
         content.showWelcome()
         updateChrome()
     }
@@ -166,6 +207,7 @@ final class Browser: NSWindowController, NSWindowDelegate, NSMenuItemValidation,
     }
 
     private func visit(_ next: Stop, remember: Bool) {
+        leaveOverview()
         if let stop, stop.folder.key == next.folder.key, stop.search == next.search { return refreshView() }
         if remember, let stop {
             back.append(stop)
@@ -268,7 +310,7 @@ final class Browser: NSWindowController, NSWindowDelegate, NSMenuItemValidation,
     }
 
     private func showEmptiness() {
-        guard let folder, folder.children != nil else { return }
+        guard let folder, folder.children != nil, !isOverview else { return }
         content.setMessage(shownItems.isEmpty && mode != .columns ? .text("This folder is empty.") : nil)
     }
 
@@ -296,6 +338,7 @@ final class Browser: NSWindowController, NSWindowDelegate, NSMenuItemValidation,
         } else {
             window.title = "Phonder"
         }
+        if isOverview { window.title = "Overview" }
         sidebar.highlight()
         content.path.show(folder?.trail ?? [], phone: phone)
         updateStatus()
@@ -331,6 +374,7 @@ final class Browser: NSWindowController, NSWindowDelegate, NSMenuItemValidation,
     }
 
     func setMode(_ new: ViewMode) {
+        leaveOverview()
         guard new != mode else { return }
         let kept = Set(selected.map(\.key))
         mode = new
@@ -475,7 +519,7 @@ final class Browser: NSWindowController, NSWindowDelegate, NSMenuItemValidation,
         }
     }
 
-    private var destination: Node? { isSearching ? nil : fileView?.activeFolder }
+    private var destination: Node? { isSearching || isOverview ? nil : fileView?.activeFolder }
 
     @objc func openItem(_ sender: Any?) { openSelection() }
 
@@ -554,6 +598,7 @@ final class Browser: NSWindowController, NSWindowDelegate, NSMenuItemValidation,
     }
 
     @objc func goBack(_ sender: Any?) {
+        if isOverview { return leaveOverview() }
         guard let last = back.popLast() else { return }
         if let stop { forward.append(stop) }
         travel(last)
@@ -692,14 +737,20 @@ final class Browser: NSWindowController, NSWindowDelegate, NSMenuItemValidation,
 
     @objc func copy(_ sender: Any?) {
         let nodes = selected
+        if !nodes.isEmpty { Clipboard.put(nodes) }
+    }
+
+    /// Opens macOS's share menu, with WhatsApp, Mail, AirDrop and so on.
+    @objc func shareItems(_ sender: Any?) {
+        let nodes = selected
         guard !nodes.isEmpty else { return }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.writeObjects(nodes.map { node in
-            let item = NSPasteboardItem()
-            item.setPropertyList(DraggedItem(node).plist, forType: .phoneItem)
-            item.setString(node.name, forType: .string)
-            return item
-        })
+        Task {
+            let urls = await Handover.bring(nodes)
+            guard !urls.isEmpty, let view = focusTarget, view.window != nil else { return }
+            let icon = QuickLook.shared.icon(of: nodes[0], in: self)
+            NSSharingServicePicker(items: urls).show(
+                relativeTo: (icon ?? view).bounds.intersection((icon ?? view).visibleRect), of: icon ?? view, preferredEdge: .maxY)
+        }
     }
 
     @objc func paste(_ sender: Any?) {
@@ -746,6 +797,10 @@ final class Browser: NSWindowController, NSWindowDelegate, NSMenuItemValidation,
         order = Order(key: key, ascending: key == order.key ? !order.ascending : key.startsAscending)
     }
 
+    @objc func changeGroup(_ sender: NSMenuItem) {
+        if let key = (sender.representedObject as? String).flatMap(GroupKey.init) { groupKey = key }
+    }
+
     private func flip(_ key: String) {
         UserDefaults.standard.set(!Preference.flag(key), forKey: key)
         NotificationCenter.default.post(name: .preferencesChanged, object: nil)
@@ -786,6 +841,7 @@ final class Browser: NSWindowController, NSWindowDelegate, NSMenuItemValidation,
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         switch item.action {
         case #selector(changeView): item.state = item.tag == mode.rawValue ? .on : .off
+        case #selector(changeGroup): item.state = item.representedObject as? String == groupKey.rawValue ? .on : .off
         case #selector(changeSort): item.state = item.representedObject as? String == order.key.rawValue ? .on : .off
         case #selector(toggleHidden): item.title = Preference.flag(Preference.showHidden) ? "Hide Hidden Files" : "Show Hidden Files"
         case #selector(togglePathBar): item.title = Preference.flag(Preference.showPathBar) ? "Hide Path Bar" : "Show Path Bar"
@@ -806,7 +862,7 @@ final class Browser: NSWindowController, NSWindowDelegate, NSMenuItemValidation,
         let nodes = selected
         let writable = destination.map(Drop.isWritable) ?? false
         switch action {
-        case #selector(goBack): return !back.isEmpty
+        case #selector(goBack): return isOverview || !back.isEmpty
         case #selector(goForward): return !forward.isEmpty
         case #selector(showEnclosing): return isSearching ? !nodes.isEmpty : folder?.parent != nil
         case #selector(newFolder), #selector(addFromMac): return writable
@@ -815,6 +871,8 @@ final class Browser: NSWindowController, NSWindowDelegate, NSMenuItemValidation,
         case #selector(pasteMoving):
             return writable && NSPasteboard.general.availableType(from: [.phoneItem]) != nil
         case #selector(renameItem): return nodes.count == 1
+        case #selector(openOverview): return phone != nil
+        case #selector(shareItems): return !nodes.isEmpty
         case #selector(putBack): return !nodes.isEmpty && nodes.allSatisfy(Deleted.isTopItem)
         case #selector(emptyDeleted): return PhoneStore.shared.phones.contains { $0.state == .ready }
         case #selector(openInNewTab): return nodes.contains(where: \.isFolder)
@@ -857,6 +915,7 @@ final class Browser: NSWindowController, NSWindowDelegate, NSMenuItemValidation,
             let sort = NSMenuItem(title: "Sort By", action: nil, keyEquivalent: "")
             sort.submenu = sortMenu()
             menu.addItem(sort)
+            menu.addItem(groupItem())
             return menu
         }
         add("Open", #selector(openItem))
@@ -866,6 +925,7 @@ final class Browser: NSWindowController, NSWindowDelegate, NSMenuItemValidation,
         menu.addItem(.separator())
         add("Save to “\(FileManager.default.displayName(atPath: Preference.destination.path))”", #selector(saveToMac))
         add("Save to…", #selector(saveToMacAs))
+        add("Share…", #selector(shareItems))
         menu.addItem(.separator())
         add("Get Info", #selector(getInfo))
         if nodes.count == 1 { add("Rename", #selector(renameItem)) }
@@ -903,6 +963,19 @@ final class Browser: NSWindowController, NSWindowDelegate, NSMenuItemValidation,
         return item
     }
 
+    private func groupItem() -> NSMenuItem {
+        let holder = NSMenuItem(title: "Group By", action: nil, keyEquivalent: "")
+        let menu = NSMenu()
+        for key in GroupKey.allCases {
+            let item = NSMenuItem(title: key.title, action: #selector(changeGroup), keyEquivalent: "")
+            item.representedObject = key.rawValue
+            item.target = self
+            menu.addItem(item)
+        }
+        holder.submenu = menu
+        return holder
+    }
+
     private func sortMenu() -> NSMenu {
         let menu = NSMenu()
         for key in SortKey.allCases {
@@ -924,13 +997,14 @@ private extension NSToolbarItem.Identifier {
     static let newFolder = Self("newFolder")
     static let save = Self("save")
     static let delete = Self("delete")
+    static let share = Self("share")
     static let search = Self("search")
 }
 
 extension Browser: NSToolbarDelegate {
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
         [.toggleSidebar, .sidebarTrackingSeparator, .history, .flexibleSpace, .views, .sort, .space,
-         .save, .newFolder, .delete, .space, .search]
+         .save, .share, .newFolder, .delete, .space, .search]
     }
 
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
@@ -988,11 +1062,15 @@ extension Browser: NSToolbarDelegate {
             item.label = "Sort"
             item.toolTip = "Change how items are sorted"
             item.image = image("arrow.up.arrow.down", "Sort")
-            item.menu = sortMenu()
+            let menu = sortMenu()
+            menu.addItem(.separator())
+            menu.addItem(groupItem())
+            item.menu = menu
             return item
         case .newFolder: return button("New Folder", "folder.badge.plus", #selector(newFolder))
         case .save:
             return button("Save to Mac", "square.and.arrow.down", #selector(saveToMac), tip: "Copy the selected items to this Mac")
+        case .share: return button("Share", "square.and.arrow.up", #selector(shareItems), tip: "Send the selected items with another app")
         case .delete: return button("Delete", "trash", #selector(deleteItems), tip: "Move the selected items to the Deleted folder")
         case .search:
             let item = NSSearchToolbarItem(itemIdentifier: id)

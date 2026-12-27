@@ -8,6 +8,9 @@ final class ListViewController: NSViewController, FileView, NSOutlineViewDataSou
     private var items: [Node] = []
     private var sorted: [Node.Key: [Node]] = [:]
     private var isUpdating = false
+    /// Empty when items aren't grouped.
+    private var groups: [FileGroup] = []
+    private var closedGroups: Set<String> = []
 
     var focusTarget: NSView { outline }
     var selected: [Node] { outline.selectedRowIndexes.compactMap { outline.item(atRow: $0) as? Node } }
@@ -85,13 +88,22 @@ final class ListViewController: NSViewController, FileView, NSOutlineViewDataSou
 
     func refresh(items: [Node]) {
         let keys = Set(selected.map(\.key))
+        let openFolders = visibleFolders.dropFirst()
         self.items = items
         sorted = [:]
+        let key = browser?.groupKey ?? .none
+        let wasGrouped = !groups.isEmpty
+        groups = key == .none ? [] : key.split(items)
         isUpdating = true
         if let order = browser?.order {
             outline.sortDescriptors = [NSSortDescriptor(key: order.key.rawValue, ascending: order.ascending)]
         }
         outline.reloadData()
+        if wasGrouped || !groups.isEmpty {
+            // The groups are new, so what was open below them has to be opened again.
+            for group in groups where !closedGroups.contains(group.title) { outline.expandItem(group) }
+            for folder in openFolders where outline.row(forItem: folder) >= 0 { outline.expandItem(folder) }
+        }
         select(keys, scroll: false)
         isUpdating = false
     }
@@ -126,9 +138,30 @@ final class ListViewController: NSViewController, FileView, NSOutlineViewDataSou
         return nodes
     }
 
-    func outlineView(_ view: NSOutlineView, numberOfChildrenOfItem item: Any?) -> Int { children(item).count }
-    func outlineView(_ view: NSOutlineView, child index: Int, ofItem item: Any?) -> Any { children(item)[index] }
-    func outlineView(_ view: NSOutlineView, isItemExpandable item: Any) -> Bool { (item as? Node)?.isFolder ?? false }
+    func outlineView(_ view: NSOutlineView, numberOfChildrenOfItem item: Any?) -> Int {
+        if item == nil, !groups.isEmpty { return groups.count }
+        return (item as? FileGroup)?.nodes.count ?? children(item).count
+    }
+
+    func outlineView(_ view: NSOutlineView, child index: Int, ofItem item: Any?) -> Any {
+        if item == nil, !groups.isEmpty { return groups[index] }
+        return (item as? FileGroup)?.nodes[index] ?? children(item)[index]
+    }
+
+    func outlineView(_ view: NSOutlineView, isItemExpandable item: Any) -> Bool {
+        item is FileGroup || (item as? Node)?.isFolder ?? false
+    }
+
+    func outlineView(_ view: NSOutlineView, isGroupItem item: Any) -> Bool { item is FileGroup }
+    func outlineView(_ view: NSOutlineView, shouldSelectItem item: Any) -> Bool { !(item is FileGroup) }
+
+    func outlineViewItemDidExpand(_ notification: Notification) {
+        if !isUpdating, let group = notification.userInfo?["NSObject"] as? FileGroup { closedGroups.remove(group.title) }
+    }
+
+    func outlineViewItemDidCollapse(_ notification: Notification) {
+        if !isUpdating, let group = notification.userInfo?["NSObject"] as? FileGroup { closedGroups.insert(group.title) }
+    }
 
     func outlineViewItemWillExpand(_ notification: Notification) {
         guard let node = notification.userInfo?["NSObject"] as? Node, node.children == nil else { return }
@@ -147,6 +180,13 @@ final class ListViewController: NSViewController, FileView, NSOutlineViewDataSou
     }
 
     func outlineView(_ view: NSOutlineView, viewFor column: NSTableColumn?, item: Any) -> NSView? {
+        if let group = item as? FileGroup {
+            let id = NSUserInterfaceItemIdentifier("group")
+            let cell = view.makeView(withIdentifier: id, owner: nil) as? DetailCell ?? DetailCell(id)
+            cell.field.stringValue = group.title
+            cell.field.font = .systemFont(ofSize: 12, weight: .semibold)
+            return cell
+        }
         guard let node = item as? Node, let column, let key = SortKey(rawValue: column.identifier.rawValue) else { return nil }
         if key == .name {
             let cell = view.makeView(withIdentifier: column.identifier, owner: nil) as? NameCell ?? NameCell(column.identifier)

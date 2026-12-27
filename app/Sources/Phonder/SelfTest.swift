@@ -145,6 +145,9 @@ final class SelfTest {
         await editing()
         await copying()
         await deleting()
+        await grouping()
+        await tidying()
+        await handing()
         await shortcuts()
         await searching()
         await history()
@@ -174,6 +177,120 @@ final class SelfTest {
                 check("deletes it \(mode.title)", !onPhone("Documents/Made \(mode.title)"))
             }
         }
+    }
+
+    private func grouping() async {
+        guard let camera = await node("DCIM/Camera") else { return check("finds the camera folder", false) }
+        browser.go(to: camera)
+        browser.setMode(.icons)
+        await pause(0.6)
+        await press("2", [.command, .control])
+        let count = browser.shownItems.count
+        let titles = GroupKey.kind.split(browser.shownItems).map(\.title)
+        check("⌃⌘2 groups by kind", browser.groupKey == .kind && titles == ["Images", "Videos"])
+        await photograph("15-groups")
+        for mode in [ViewMode.list, .icons] {
+            browser.setMode(mode)
+            await pause(0.4)
+            let wanted = Set(browser.shownItems.map(\.key))
+            browser.fileView?.select(wanted)
+            check("groups hold every item \(mode.title)", browser.selected.count == count)
+            if mode == .list { await photograph("16-groups-list") }
+        }
+        let now = Date()
+        func made(_ days: Double, _ size: Int64) -> Node {
+            let file = Node(key: .init(phone: "x", storage: 1, handle: UInt64(days) + 1), name: "a.txt", isFolder: false, parent: nil)
+            file.update(["name": "a.txt", "size": size, "modified": now.timeIntervalSince1970 - days * 86400])
+            return file
+        }
+        let ages = GroupKey.modified.split([made(1, 1), made(5000, 5), made(0, 2_000_000), made(5, 3), made(20, 4)], now: now)
+        check("groups dates like Finder",
+              Array(ages.map(\.title).prefix(4)) == ["Today", "Yesterday", "Previous 7 Days", "Previous 30 Days"] && ages.count == 5)
+        await press("0", [.command, .control])
+        check("⌃⌘0 stops grouping", browser.groupKey == .none)
+    }
+
+    private func tidying() async {
+        let same = Data((0..<300_000).map { UInt8($0 % 249) })
+        let day = 86400.0
+        func put(_ path: String, _ data: Data, _ age: Double) {
+            let file = phone.appendingPathComponent(path)
+            try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? data.write(to: file)
+            try? FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-age * day)], ofItemAtPath: file.path)
+        }
+        put("Download/Invoice.pdf", same, 40)
+        put("Download/Invoice (1).pdf", same, 10)
+        put("Documents/Renamed copy.pdf", same, 2)
+        put("DCIM/.thumbnails/1.jpg", Data(count: 9000), 5)
+        put("Download/film.mp4.crdownload", Data(count: 70_000), 5)
+        await pause(2)
+        guard let phone = PhoneStore.shared.phones.first else { return }
+        await press("o", [.command, .option])
+        check("⌥⌘O opens the overview", browser.isOverview && browser.selected.isEmpty)
+        let model = Overview.of(phone)
+        await wait("looks through the phone", seconds: 40) { model.stage == .ready }
+        await photograph("17-overview")
+        let group = model.copies.first { $0.files.contains { $0.name == "Invoice.pdf" } }
+        check("finds copies under other names", group?.files.count == 3)
+        check("keeps the latest one", group?.keep.name == "Renamed copy.pdf")
+        check("finds the cache", model.cache.contains { $0.name == "1.jpg" })
+        check("suggests installers and unfinished downloads",
+              Set(model.suggestions.map(\.id)).isSuperset(of: ["apps", "unfinished"]))
+        model.page = .suggestions
+        await photograph("18-suggestions")
+        check("suggestions start unticked", model.ticked.isEmpty)
+        model.page = .cache
+        await photograph("19-cache")
+        await model.deleteTicked()
+        check("deletes the cache", !onPhone("DCIM/.thumbnails/1.jpg"))
+        model.page = .copies
+        await photograph("20-duplicates")
+        // Leave the other copies among the made-up photos alone.
+        model.tickAll(false)
+        model.tick(Array(group?.extra ?? []), true)
+        await model.deleteTicked()
+        check("deletes the older copies", !onPhone("Download/Invoice.pdf") && !onPhone("Download/Invoice (1).pdf"))
+        check("leaves the latest copy", onPhone("Documents/Renamed copy.pdf"))
+        check("takes them off the list", !model.copies.contains { $0.files.contains { $0.name.hasPrefix("Invoice") } })
+        await press("[")
+        check("⌘[ leaves the overview", !browser.isOverview)
+    }
+
+    /// Giving files to other apps.
+    private func handing() async {
+        guard let camera = await node("DCIM/Camera"), let video = camera.children?.first(where: \.isVideo) else {
+            return check("finds a video", false)
+        }
+        // An app's private folder. Only the promised file may ever appear in it.
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("other-app-\(UUID().uuidString)")
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        for isReady in [false, true] {
+            LocalCopies.shared.clear()
+            if isReady { _ = await LocalCopies.shared.fetch(video) }
+            let provider = PhoneItemProvider.make(video)
+            let offersFile = provider.writableTypes(for: .general).contains(.fileURL)
+            check(isReady ? "offers a file that is ready" : "promises a file that isn’t ready", offersFile == isReady)
+            let target = folder.appendingPathComponent("ready-\(isReady).mp4")
+            var answered = false, strangers = false
+            PromiseKeeper.shared.filePromiseProvider(provider, writePromiseTo: target) { error in answered = error == nil }
+            for _ in 0..<200 where !answered {
+                await pause(0.02)
+                let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+                if names.contains(where: { !$0.hasPrefix("ready-") }) { strangers = true }
+            }
+            let size = (try? FileManager.default.attributesOfItem(atPath: target.path)[.size] as? NSNumber)?.int64Value
+            check("hands a video to another app", answered && !strangers && size == video.size)
+        }
+        browser.go(to: camera)
+        browser.setMode(.icons)
+        await pause(0.6)
+        browser.fileView?.select([video.key])
+        browser.copy(nil)
+        await Clipboard.makeReady()
+        let urls = NSPasteboard.general.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]
+        check("⌘C gives other apps a real file", urls?.count == 1 && urls?.first?.lastPathComponent == video.name)
+        check("⌘C still knows the phone item", DraggedItem.read(from: .general).first?.key == video.key)
     }
 
     private func deleting() async {
@@ -403,7 +520,7 @@ final class SelfTest {
 
     /// AppKit looks at the physical key as well as the character.
     private static let keyCodes: [String: UInt16] = [
-        "a": 0, "h": 4, "z": 6, "c": 8, "v": 9, "1": 18, "2": 19, "3": 20, "4": 21, "]": 30, "o": 31, "[": 33, "p": 35,
+        "a": 0, "h": 4, "z": 6, "c": 8, "v": 9, "0": 29, "1": 18, "2": 19, "3": 20, "4": 21, "]": 30, "o": 31, "[": 33, "p": 35,
         "l": 37, String(UnicodeScalar(NSBackspaceCharacter)!): 51, String(UnicodeScalar(NSDownArrowFunctionKey)!): 125, String(UnicodeScalar(NSUpArrowFunctionKey)!): 126,
     ]
 

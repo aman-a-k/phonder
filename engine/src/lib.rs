@@ -6,6 +6,7 @@ mod devices;
 mod fail;
 mod names;
 mod ops;
+mod scan;
 mod transfer;
 
 use std::collections::HashMap;

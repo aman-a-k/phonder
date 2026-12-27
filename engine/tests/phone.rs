@@ -410,3 +410,46 @@ async fn unknown_phones_and_bad_requests_are_answered() {
     assert_eq!(e["code"], "disconnected");
     assert_eq!(rig.ask(json!({ "op": "explode" })).await.unwrap_err()["code"], "other");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn finds_and_removes_only_exact_copies() {
+    // Alike at the start, middle and end, but not in between.
+    let big: Vec<u8> = (0..3_000_000u32).map(|n| (n % 251) as u8).collect();
+    let mut other = big.clone();
+    other[600_000] ^= 1;
+    let rig = Rig::new("copies", |p| {
+        write(p.join("keep.bin"), "");
+        fs::write(p.join("keep.bin"), &big).unwrap();
+        fs::write(p.join("keep (1).bin"), &big).unwrap();
+        fs::write(p.join("almost.bin"), &other).unwrap();
+        write(p.join("Dir/deep/x.txt"), "x");
+        write(p.join("Android/data/secret.txt"), "s");
+        write(p.join("Android/media/chat.txt"), "c");
+    })
+    .await;
+    let before = rig.log.lock().unwrap().len();
+    rig.ask(json!({ "op": "scan", "storage": rig.storages[0] })).await.unwrap();
+    let seen: Vec<String> = rig.log.lock().unwrap()[before..]
+        .iter()
+        .flat_map(|(v, _)| {
+            let text = v.to_string();
+            ["x.txt", "chat.txt", "secret.txt"].into_iter().filter(move |n| text.contains(n)).map(String::from).collect::<Vec<_>>()
+        })
+        .collect();
+    assert_eq!(seen.len(), 2, "{seen:?}");
+    assert!(!seen.contains(&"secret.txt".to_string()));
+
+    let (keep, copy, almost) = (rig.item("keep.bin").await, rig.item("keep (1).bin").await, rig.item("almost.bin").await);
+    let prints = rig.ask(json!({ "op": "fingerprints", "items": [keep, copy, almost] })).await.unwrap().0;
+    let print = |n: usize| prints["prints"][n]["print"].clone();
+    assert_eq!(print(0), print(1));
+    assert_eq!(print(0), print(2), "the samples can’t tell these apart");
+    let done = rig
+        .ask(json!({ "op": "removeCopies", "groups": [{ "keep": keep, "remove": [keep, copy, almost] }] }))
+        .await
+        .unwrap()
+        .0;
+    assert_eq!(done["removed"].as_array().unwrap().len(), 1);
+    assert_eq!(done["failed"].as_array().unwrap().len(), 1);
+    assert_eq!(names(&rig.phone), ["Android", "Dir", "almost.bin", "keep.bin"]);
+}

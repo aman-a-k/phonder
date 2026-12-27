@@ -11,6 +11,7 @@ enum Preference {
     static let showStatusBar = "showStatusBar"
     static let showPreview = "showPreview"
     static let sortKey = "sortKey"
+    static let groupKey = "groupKey"
     static let sortAscending = "sortAscending"
 
     static func register() {

@@ -10,6 +10,7 @@ use mtp_rs::{DateTime, ObjectHandle, ObjectInfo, Storage};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+use crate::scan::{self, Copies};
 use crate::transfer::{self, Clash};
 use crate::{names, Engine, Fail, Job, Outcome};
 
@@ -70,6 +71,10 @@ pub enum Request {
         clash: Clash,
     },
     Duplicate { phone: String, items: Vec<Item>, to: Place },
+    /// Lists everything on a storage.
+    Scan { phone: String, storage: u64 },
+    Fingerprints { phone: String, items: Vec<Item> },
+    RemoveCopies { phone: String, groups: Vec<Copies> },
 }
 
 impl Request {
@@ -90,7 +95,10 @@ impl Request {
             | Download { phone, .. }
             | Rename { phone, .. }
             | Delete { phone, .. }
-            | Duplicate { phone, .. } => Some(phone),
+            | Duplicate { phone, .. }
+            | Scan { phone, .. }
+            | Fingerprints { phone, .. }
+            | RemoveCopies { phone, .. } => Some(phone),
         }
     }
 }
@@ -271,6 +279,16 @@ pub async fn run(engine: &Arc<Engine>, job: &Job, request: Request) -> Outcome<A
         Request::Duplicate { phone, items, to } => {
             let phone = engine.phone(&phone)?;
             transfer::duplicate(&phone, &items, &to, job).await?
+        }
+        Request::Scan { phone, storage } => {
+            let storage = engine.phone(&phone)?.storage(storage)?;
+            scan::walk(&storage, job).await?
+        }
+        Request::Fingerprints { phone, items } => {
+            scan::fingerprints(&*engine.phone(&phone)?, &items, job).await?
+        }
+        Request::RemoveCopies { phone, groups } => {
+            scan::remove_copies(&*engine.phone(&phone)?, &groups, job).await?
         }
     };
     Ok((value, None))

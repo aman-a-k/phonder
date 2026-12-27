@@ -56,21 +56,21 @@ impl Siblings {
 }
 
 /// Counts what a job has done and reports it a few times a second.
-struct Meter<'a> {
-    job: &'a Job,
-    bytes: u64,
-    total_bytes: u64,
+pub(crate) struct Meter<'a> {
+    pub(crate) job: &'a Job,
+    pub(crate) bytes: u64,
+    pub(crate) total_bytes: u64,
     files: u64,
-    total_files: u64,
+    pub(crate) total_files: u64,
     name: String,
     last: Option<Instant>,
     /// Recent (time, bytes) samples. The speed shown is measured over these.
     samples: Vec<(Instant, u64)>,
-    failed: Vec<Value>,
+    pub(crate) failed: Vec<Value>,
 }
 
 impl<'a> Meter<'a> {
-    fn new(job: &'a Job, total_bytes: u64, total_files: u64) -> Self {
+    pub(crate) fn new(job: &'a Job, total_bytes: u64, total_files: u64) -> Self {
         Meter {
             job,
             bytes: 0,
@@ -84,12 +84,12 @@ impl<'a> Meter<'a> {
         }
     }
 
-    fn begin(&mut self, name: &str) {
+    pub(crate) fn begin(&mut self, name: &str) {
         self.name = name.into();
         self.report(self.bytes, false);
     }
 
-    fn report(&mut self, bytes: u64, force: bool) {
+    pub(crate) fn report(&mut self, bytes: u64, force: bool) {
         let now = Instant::now();
         if !force && self.last.is_some_and(|t| now - t < Duration::from_millis(120)) {
             return;
@@ -115,14 +115,14 @@ impl<'a> Meter<'a> {
     }
 
     /// Settles a file: its full size counts whether it was copied, skipped or failed.
-    fn end(&mut self, start: u64, size: u64) {
+    pub(crate) fn end(&mut self, start: u64, size: u64) {
         self.files += 1;
         self.bytes = start + size;
         self.report(self.bytes, self.files == self.total_files);
     }
 
     /// Notes a failure, or passes on one that ends the whole job.
-    fn fail(&mut self, name: &str, fail: Fail) -> Outcome<()> {
+    pub(crate) fn fail(&mut self, name: &str, fail: Fail) -> Outcome<()> {
         if fail.ends_job() {
             return Err(fail);
         }
@@ -810,7 +810,7 @@ pub async fn duplicate(phone: &Phone, items: &[Item], to: &Place, job: &Job) -> 
 }
 
 /// Waits for the phone's current copy to finish, unless the person cancels first.
-async fn turn<'a>(phone: &'a Phone, job: &Job) -> Outcome<tokio::sync::SemaphorePermit<'a>> {
+pub(crate) async fn turn<'a>(phone: &'a Phone, job: &Job) -> Outcome<tokio::sync::SemaphorePermit<'a>> {
     loop {
         job.check()?;
         let wait = tokio::time::timeout(Duration::from_millis(200), phone.transfers.acquire());

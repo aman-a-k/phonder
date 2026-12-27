@@ -7,7 +7,8 @@ final class IconsViewController: NSViewController, FileView, NSCollectionViewDat
     private let grid = FileGridView()
     private let layout = NSCollectionViewFlowLayout()
     private var folder: Node?
-    private var items: [Node] = []
+    private var groups: [FileGroup] = []
+    private var items: [Node] { groups.flatMap(\.nodes) }
     var onSelect: (() -> Void)?
 
     init(strip: Bool = false) {
@@ -21,7 +22,23 @@ final class IconsViewController: NSViewController, FileView, NSCollectionViewDat
     var activeFolder: Node? { folder }
     var visibleFolders: [Node] { folder.map { [$0] } ?? [] }
     var selected: [Node] {
-        grid.selectionIndexPaths.map(\.item).sorted().compactMap { items.indices.contains($0) ? items[$0] : nil }
+        grid.selectionIndexPaths.sorted().compactMap(node)
+    }
+
+    private func node(at path: IndexPath) -> Node? {
+        guard groups.indices.contains(path.section), groups[path.section].nodes.indices.contains(path.item) else { return nil }
+        return groups[path.section].nodes[path.item]
+    }
+
+    private var paths: [IndexPath] {
+        groups.enumerated().flatMap { section, group in group.nodes.indices.map { IndexPath(item: $0, section: section) } }
+    }
+
+    private func arrange(_ items: [Node]) {
+        let key = strip ? .none : browser?.groupKey ?? .none
+        groups = key.split(items)
+        layout.headerReferenceSize = key == .none ? .zero : NSSize(width: 10, height: 30)
+        layout.sectionHeadersPinToVisibleBounds = key != .none
     }
 
     override func loadView() {
@@ -31,6 +48,8 @@ final class IconsViewController: NSViewController, FileView, NSCollectionViewDat
         grid.allowsEmptySelection = !strip
         grid.backgroundColors = [strip ? .windowBackgroundColor : .textBackgroundColor]
         grid.register(IconItem.self, forItemWithIdentifier: IconItem.identifier)
+        grid.register(GroupHeader.self, forSupplementaryViewOfKind: NSCollectionView.elementKindSectionHeader,
+                      withIdentifier: GroupHeader.identifier)
         grid.dataSource = self
         grid.delegate = self
         grid.registerForDraggedTypes(Drop.types)
@@ -40,7 +59,10 @@ final class IconsViewController: NSViewController, FileView, NSCollectionViewDat
         grid.onKey = { [weak self] in self?.browser?.handleKey($0) ?? false }
         grid.onOpen = { [weak self] in self?.browser?.doubleClicked() }
         grid.onRename = { [weak self] in self?.browser?.renameItem(nil) }
-        grid.nameAt = { [weak self] in self?.items.indices.contains($0) == true ? self?.items[$0].name : nil }
+        grid.names = { [weak self] in
+            guard let self else { return [] }
+            return self.paths.compactMap { path in self.node(at: path).map { (path, $0.name) } }
+        }
         grid.onMenu = { [weak self] path in
             guard let self else { return nil }
             return self.menuSelection(
@@ -76,7 +98,7 @@ final class IconsViewController: NSViewController, FileView, NSCollectionViewDat
 
     func display(_ folder: Node?, items: [Node]) {
         self.folder = folder
-        self.items = items
+        arrange(items)
         grid.reloadData()
         grid.deselectAll(nil)
         view.layoutSubtreeIfNeeded()
@@ -86,14 +108,14 @@ final class IconsViewController: NSViewController, FileView, NSCollectionViewDat
 
     func refresh(items: [Node]) {
         let keys = Set(selected.map(\.key))
-        self.items = items
+        arrange(items)
         grid.reloadData()
         grid.selectionIndexPaths = paths(keys)
         if strip, grid.selectionIndexPaths.isEmpty, !items.isEmpty { setSelection([IndexPath(item: 0, section: 0)]) }
     }
 
     private func paths(_ keys: Set<Node.Key>) -> Set<IndexPath> {
-        Set(items.indices.filter { keys.contains(items[$0].key) }.map { IndexPath(item: $0, section: 0) })
+        Set(paths.filter { path in node(at: path).map { keys.contains($0.key) } ?? false })
     }
 
     private func setSelection(_ paths: Set<IndexPath>) {
@@ -117,8 +139,7 @@ final class IconsViewController: NSViewController, FileView, NSCollectionViewDat
     }
 
     func beginRename(_ node: Node) {
-        guard !strip, let index = items.firstIndex(where: { $0.key == node.key }) else { return }
-        let path = IndexPath(item: index, section: 0)
+        guard !strip, let path = paths([node.key]).first else { return }
         select([node.key])
         guard let item = grid.item(at: path) as? IconItem else { return }
         item.name.edit(isFolder: node.isFolder, returnFocus: grid) { [weak self] in self?.browser?.rename(node, to: $0) }
@@ -126,11 +147,21 @@ final class IconsViewController: NSViewController, FileView, NSCollectionViewDat
 
     // Data
 
-    func collectionView(_ view: NSCollectionView, numberOfItemsInSection section: Int) -> Int { items.count }
+    func numberOfSections(in view: NSCollectionView) -> Int { groups.count }
+    func collectionView(_ view: NSCollectionView, numberOfItemsInSection section: Int) -> Int { groups[section].nodes.count }
+
+    func collectionView(
+        _ view: NSCollectionView, viewForSupplementaryElementOfKind kind: NSCollectionView.SupplementaryElementKind,
+        at path: IndexPath
+    ) -> NSView {
+        let header = view.makeSupplementaryView(ofKind: kind, withIdentifier: GroupHeader.identifier, for: path)
+        (header as? GroupHeader)?.show(groups[path.section])
+        return header
+    }
 
     func collectionView(_ view: NSCollectionView, itemForRepresentedObjectAt path: IndexPath) -> NSCollectionViewItem {
         let item = view.makeItem(withIdentifier: IconItem.identifier, for: path)
-        if let item = item as? IconItem { item.show(items[path.item], strip: strip) }
+        if let item = item as? IconItem, let node = node(at: path) { item.show(node, strip: strip) }
         return item
     }
 
@@ -142,7 +173,7 @@ final class IconsViewController: NSViewController, FileView, NSCollectionViewDat
     func collectionView(_ view: NSCollectionView, canDragItemsAt paths: Set<IndexPath>, with event: NSEvent) -> Bool { true }
 
     func collectionView(_ view: NSCollectionView, pasteboardWriterForItemAt path: IndexPath) -> NSPasteboardWriting? {
-        PhoneItemProvider.make(items[path.item])
+        node(at: path).map(PhoneItemProvider.make)
     }
 
     func collectionView(
@@ -152,15 +183,15 @@ final class IconsViewController: NSViewController, FileView, NSCollectionViewDat
     ) -> NSDragOperation {
         // Only a drop right on a folder goes into it. Anywhere else means the folder on screen.
         let point = view.convert(info.draggingLocation, from: nil)
-        if let hit = view.indexPathForItem(at: point), items.indices.contains(hit.item), items[hit.item].isFolder {
-            let operation = Drop.operation(for: info, onto: items[hit.item])
+        if let hit = view.indexPathForItem(at: point), let target = node(at: hit), target.isFolder {
+            let operation = Drop.operation(for: info, onto: target)
             if !operation.isEmpty {
                 path.pointee = hit as NSIndexPath
                 dropOperation.pointee = .on
                 return operation
             }
         }
-        path.pointee = NSIndexPath(forItem: items.count, inSection: 0)
+        path.pointee = NSIndexPath(forItem: groups.last?.nodes.count ?? 0, inSection: max(0, groups.count - 1))
         dropOperation.pointee = .before
         return Drop.operation(for: info, onto: folder)
     }
@@ -169,7 +200,7 @@ final class IconsViewController: NSViewController, FileView, NSCollectionViewDat
         _ view: NSCollectionView, acceptDrop info: NSDraggingInfo, indexPath path: IndexPath,
         dropOperation: NSCollectionView.DropOperation
     ) -> Bool {
-        let target = dropOperation == .on && items.indices.contains(path.item) ? items[path.item] : folder
+        let target = dropOperation == .on ? node(at: path) ?? folder : folder
         guard let target else { return false }
         return Drop.accept(info, into: target, browser: browser)
     }
@@ -181,7 +212,8 @@ final class FileGridView: NSCollectionView {
     var onRename: (() -> Void)?
     private let slowClick = SlowClick()
     var onMenu: ((IndexPath?) -> NSMenu?)?
-    var nameAt: ((Int) -> String?)?
+    /// Every item's name, in the order shown.
+    var names: (() -> [(IndexPath, String)])?
     private var typed = ""
     private var typedAt = Date.distantPast
 
@@ -216,10 +248,8 @@ final class FileGridView: NSCollectionView {
               first.value < 0xF700 else { return false }
         typed = Date().timeIntervalSince(typedAt) < 1 ? typed + text : text
         typedAt = Date()
-        for index in 0..<numberOfItems(inSection: 0) {
-            guard nameAt?(index)?.range(of: typed, options: [.anchored, .caseInsensitive, .diacriticInsensitive]) != nil
-            else { continue }
-            let path = IndexPath(item: index, section: 0)
+        for (path, name) in names?() ?? []
+        where name.range(of: typed, options: [.anchored, .caseInsensitive, .diacriticInsensitive]) != nil {
             selectionIndexPaths = [path]
             delegate?.collectionView?(self, didSelectItemsAt: [path])
             if let frame = layoutAttributesForItem(at: path)?.frame { scrollToVisible(frame) }

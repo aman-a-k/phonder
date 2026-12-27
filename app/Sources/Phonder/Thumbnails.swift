@@ -35,6 +35,12 @@ final class Thumbnails {
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     }
 
+    func clearSaved() {
+        for item in (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? [] {
+            try? FileManager.default.removeItem(at: item)
+        }
+    }
+
     static func key(_ node: Node) -> String {
         let stamp = Int(node.modified?.timeIntervalSince1970 ?? 0)
         let safePhone = node.key.phone.filter { $0.isLetter || $0.isNumber || $0 == "-" }

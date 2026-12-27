@@ -20,6 +20,33 @@ final class LocalCopies {
         }
     }
 
+    /// A new, empty place for copies that go to another app.
+    func scratch() -> URL {
+        let place = folder.appendingPathComponent("for-apps-\(UUID().uuidString)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: place, withIntermediateDirectories: true)
+        return place
+    }
+
+    /// How much space the copies and small pictures use on this Mac.
+    nonisolated static func usedSpace() async -> Int64 {
+        let top = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("com.phonder.app")
+        let keys: Set<URLResourceKey> = [.totalFileAllocatedSizeKey]
+        guard let all = FileManager.default.enumerator(at: top, includingPropertiesForKeys: Array(keys)) else { return 0 }
+        var sum: Int64 = 0
+        while let file = all.nextObject() as? URL {
+            sum += Int64((try? file.resourceValues(forKeys: keys).totalFileAllocatedSize) ?? 0)
+        }
+        return sum
+    }
+
+    /// Removes the copies. They are read from the phone again when they are needed.
+    func clear() {
+        for item in (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? [] {
+            try? FileManager.default.removeItem(at: item)
+        }
+        Thumbnails.shared.clearSaved()
+    }
+
     func location(of node: Node) -> URL {
         folder.appendingPathComponent(Thumbnails.key(node), isDirectory: true)
             .appendingPathComponent(node.name.replacingOccurrences(of: "/", with: "_"))
@@ -302,17 +329,18 @@ final class QuickLook: NSObject, QLPreviewPanelDataSource, QLPreviewPanelDelegat
 
     /// The panel grows out of the file's icon and shrinks back into it.
     func previewPanel(_ panel: QLPreviewPanel!, sourceFrameOnScreenFor item: QLPreviewItem!) -> NSRect {
-        guard let item = item as? PreviewItem, let icon = icon(of: item.node), let window = icon.window else { return .zero }
+        guard let item = item as? PreviewItem, let icon = icon(of: item.node, in: browser), let window = icon.window else { return .zero }
         return window.convertToScreen(icon.convert(icon.pictureFrame, to: nil))
     }
 
     func previewPanel(
         _ panel: QLPreviewPanel!, transitionImageFor item: QLPreviewItem!, contentRect: UnsafeMutablePointer<NSRect>!
     ) -> Any! {
-        (item as? PreviewItem).flatMap { icon(of: $0.node)?.image }
+        (item as? PreviewItem).flatMap { icon(of: $0.node, in: browser)?.image }
     }
 
-    private func icon(of node: Node) -> FileIconView? {
+    /// The icon that stands for a file on screen, if it is in view.
+    func icon(of node: Node, in browser: Browser?) -> FileIconView? {
         func search(_ view: NSView) -> FileIconView? {
             if let icon = view as? FileIconView {
                 return icon.node?.key == node.key && !icon.visibleRect.isEmpty ? icon : nil

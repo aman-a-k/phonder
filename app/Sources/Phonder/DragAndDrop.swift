@@ -55,6 +55,8 @@ struct DraggedItem {
 /// Offers a phone item to other apps as a file that is copied from the phone once it is dropped.
 final class PhoneItemProvider: NSFilePromiseProvider {
     private var item: DraggedItem?
+    /// Its copy on this Mac, if there is one. Apps that can't wait for a file take this instead.
+    fileprivate(set) var copy: URL?
 
     @MainActor
     static func make(_ node: Node) -> PhoneItemProvider {
@@ -62,21 +64,26 @@ final class PhoneItemProvider: NSFilePromiseProvider {
         let item = DraggedItem(node)
         provider.item = item
         provider.userInfo = item
+        provider.copy = LocalCopies.shared.existing(node)
         return provider
     }
 
     override func writableTypes(for pasteboard: NSPasteboard) -> [NSPasteboard.PasteboardType] {
-        super.writableTypes(for: pasteboard) + [.phoneItem]
+        (copy == nil ? [] : [.fileURL]) + super.writableTypes(for: pasteboard) + [.phoneItem]
     }
 
     override func pasteboardPropertyList(forType type: NSPasteboard.PasteboardType) -> Any? {
-        type == .phoneItem ? item?.plist : super.pasteboardPropertyList(forType: type)
+        switch type {
+        case .phoneItem: return item?.plist
+        case .fileURL: return copy.flatMap { ($0 as NSURL).pasteboardPropertyList(forType: .fileURL) }
+        default: return super.pasteboardPropertyList(forType: type)
+        }
     }
 
     override func writingOptions(
         forType type: NSPasteboard.PasteboardType, pasteboard: NSPasteboard
     ) -> NSPasteboard.WritingOptions {
-        type == .phoneItem ? [] : super.writingOptions(forType: type, pasteboard: pasteboard)
+        type == .phoneItem || type == .fileURL ? [] : super.writingOptions(forType: type, pasteboard: pasteboard)
     }
 }
 
@@ -85,9 +92,10 @@ final class PhoneItemProvider: NSFilePromiseProvider {
 final class PromiseKeeper: NSObject, NSFilePromiseProviderDelegate {
     static let shared = PromiseKeeper()
 
-    private struct Promise {
+    fileprivate struct Promise {
         let item: DraggedItem
         let url: URL
+        let copy: URL?
         let done: (Error?) -> Void
     }
 
@@ -106,9 +114,10 @@ final class PromiseKeeper: NSObject, NSFilePromiseProviderDelegate {
         guard let item = provider.userInfo as? DraggedItem else {
             return completionHandler(CocoaError(.fileWriteUnknown))
         }
+        let copy = (provider as? PhoneItemProvider)?.copy
         DispatchQueue.main.async {
             MainActor.assumeIsolated {
-                self.waiting.append(Promise(item: item, url: url, done: completionHandler))
+                self.waiting.append(Promise(item: item, url: url, copy: copy, done: completionHandler))
                 if self.waiting.count == 1 {
                     Task {
                         try? await Task.sleep(nanoseconds: 150_000_000)
@@ -128,6 +137,10 @@ final class PromiseKeeper: NSObject, NSFilePromiseProviderDelegate {
         }
         for group in groups.values {
             let folder = group[0].url.deletingLastPathComponent()
+            if Self.isPrivate(folder) {
+                await hand(over: group)
+                continue
+            }
             let what = group.count == 1 ? "“\(group[0].item.name)”" : Show.count(group.count, "item")
             let result = await TransferCenter.shared.run(
                 "Copying \(what) to “\(FileManager.default.displayName(atPath: folder.path))”",
@@ -142,6 +155,48 @@ final class PromiseKeeper: NSObject, NSFilePromiseProviderDelegate {
                 promise.done(arrived ? nil : CocoaError(.userCancelled))
             }
         }
+    }
+}
+
+extension PromiseKeeper {
+    /// Whether a folder belongs to an app, such as WhatsApp, rather than to the person.
+    private static func isPrivate(_ folder: URL) -> Bool {
+        let path = folder.resolvingSymlinksInPath().path
+        return ["/Library/", "/var/folders/", "/tmp/", "/private/"].contains { (path + "/").contains($0) }
+    }
+
+    /// Copies to a folder of Phonder's own first. macOS lets it create only the promised file in
+    /// another app's folder, and not the unfinished one that a copy starts as.
+    @MainActor
+    private func hand(over group: [Promise]) async {
+        let missing = group.filter { $0.copy == nil }
+        let place = LocalCopies.shared.scratch()
+        var arrived = true
+        if !missing.isEmpty {
+            let what = group.count == 1 ? "“\(group[0].item.name)”" : Show.count(group.count, "item")
+            arrived = await TransferCenter.shared.run(
+                "Copying \(what) to the other app", symbol: "arrow.down.circle", op: "download",
+                ["phone": missing[0].item.key.phone, "to": place.path, "clash": Clash.replace.rawValue,
+                 "items": missing.map { promise in
+                     promise.item.reference.merging(["as": promise.url.lastPathComponent]) { $1 }
+                 }]) != nil
+        }
+        for promise in group {
+            let file = promise.copy ?? place.appendingPathComponent(promise.url.lastPathComponent)
+            guard promise.copy != nil || (arrived && FileManager.default.fileExists(atPath: file.path)) else {
+                promise.done(CocoaError(.userCancelled))
+                continue
+            }
+            do {
+                try await Handover.place(file, at: promise.url)
+                promise.done(nil)
+            } catch {
+                promise.done(error)
+                Problems.alert("“\(promise.item.name)” couldn’t be handed to the other app.",
+                               "\(error.localizedDescription) Try right-clicking it and choosing Share, or save it to your Mac with ⌘S.")
+            }
+        }
+        try? FileManager.default.removeItem(at: place)
     }
 }
 

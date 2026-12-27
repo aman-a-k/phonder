@@ -185,9 +185,12 @@ enum FileActions {
         return handles(result)
     }
 
-    static func delete(_ nodes: [Node]) async {
+    /// Deletes items for good. Returns the ones that are gone.
+    @discardableResult
+    static func delete(_ nodes: [Node]) async -> Set<Node.Key> {
         let nodes = topmost(nodes).filter { !$0.isRoot }
-        guard let phone = nodes.first?.key.phone else { return }
+        guard let phone = nodes.first?.key.phone else { return [] }
+        var gone: Set<Node.Key> = []
         let result = await TransferCenter.shared.run(
             title("Deleting", nodes.map(\.name)), symbol: "trash", op: "delete",
             ["phone": phone, "items": nodes.map(\.reference)]
@@ -196,8 +199,10 @@ enum FileActions {
             let kept = Set(result.list("failed").map { $0.id("handle") })
             for node in nodes where !kept.contains(node.key.handle) {
                 node.parent?.children?.removeAll { $0.key == node.key }
+                gone.insert(node.key)
             }
         }
         finished(on: phone)
+        return gone
     }
 }

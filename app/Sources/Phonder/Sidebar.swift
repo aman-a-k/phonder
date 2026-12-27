@@ -13,6 +13,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
             case favorite(Favorite)
             case phone(Phone)
             case storage(Node, StorageInfo)
+            case overview(Phone)
         }
 
         let id: String
@@ -32,7 +33,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
             case .favorite(let favorite): return favorite.node
             case .storage(let node, _): return node
             case .phone(let phone): return phone.roots.first
-            case .header: return nil
+            case .header, .overview: return nil
             }
         }
     }
@@ -71,7 +72,8 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
             let storages = zip(phone.roots, phone.storages).map { root, info in
                 Row("storage-\(phone.id)-\(info.id)", .storage(root, info))
             }
-            return Row("phone-\(phone.id)", .phone(phone), storages)
+            let overview = phone.state == .ready ? [Row("overview-\(phone.id)", .overview(phone))] : []
+            return Row("phone-\(phone.id)", .phone(phone), overview + storages)
         }))
         self.sections = sections
         isUpdating = true
@@ -89,6 +91,8 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         let match = (0..<outline.numberOfRows).first { index in
             guard let key, let row = outline.item(atRow: index) as? Row else { return false }
             if case .phone = row.content { return false }
+            if case .overview(let phone) = row.content { return browser?.isOverview == true && phone.id == key.phone }
+            if browser?.isOverview == true { return false }
             return row.node?.key == key
         }
         if let match { outline.selectRowIndexes([match], byExtendingSelection: false) } else { outline.deselectAll(nil) }
@@ -137,6 +141,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
             cell.fill(phone.name, "smartphone")
             cell.alphaValue = phone.state == .ready ? 1 : 0.6
             if phone.isEjecting { cell.showSpinner() } else { cell.showEject { PhoneStore.shared.eject(phone) } }
+        case .overview: cell.fill("Overview", "chart.pie")
         case .storage(_, let info):
             cell.fill(info.name, info.removable ? "sdcard" : "internaldrive")
             cell.toolTip = "\(Show.size(info.free)) available of \(Show.size(info.capacity))"
@@ -148,6 +153,8 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         guard !isUpdating, let row = outline.item(atRow: outline.selectedRow) as? Row else { return }
         if case .phone(let phone) = row.content, phone.state != .ready {
             browser?.showWelcome()
+        } else if case .overview(let phone) = row.content {
+            browser?.showOverview(phone)
         } else if let node = row.node {
             browser?.go(to: node)
         }

@@ -18,7 +18,9 @@ final class ContentViewController: NSViewController {
     private let spinner = NSProgressIndicator()
     private var pane: PreviewColumn?
     private var paneItem: Node.Key?
+    /// What covers the files: the welcome screen or the overview.
     private var welcome: NSView?
+    private var cover = ""
     private var shownMode: ViewMode?
 
     override func loadView() {
@@ -111,10 +113,17 @@ final class ContentViewController: NSViewController {
     }
 
     func showWelcome() {
+        show(WelcomeView(), as: "welcome")
+    }
+
+    /// Covers the files with something else until `showFiles`.
+    func show<Cover: View>(_ new: Cover, as name: String) {
         setMessage(nil)
         fileView?.view.isHidden = true
-        guard welcome == nil else { return }
-        let hosting = NSHostingView(rootView: WelcomeView())
+        guard welcome == nil || cover != name else { return }
+        welcome?.removeFromSuperview()
+        cover = name
+        let hosting = NSHostingView(rootView: new)
         // The window decides the size, not the text.
         hosting.sizingOptions = []
         welcome = hosting

@@ -32,6 +32,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    func applicationDidResignActive(_ notification: Notification) {
+        Task { await Clipboard.makeReady() }
+    }
+
     func applicationShouldHandleReopen(_ app: NSApplication, hasVisibleWindows visible: Bool) -> Bool {
         if !visible { Browser.openWindow() }
         return true
@@ -123,6 +127,11 @@ enum MainMenu {
             }
             return entry
         })
+        let group = menu("Group By", GroupKey.allCases.map { key in
+            let entry = item(key.title, #selector(Browser.changeGroup), key.digit, [.command, .control])
+            entry.representedObject = key.rawValue
+            return entry
+        })
         let window = menu("Window", [
             item("Minimize", #selector(NSWindow.performMiniaturize), "m"),
             item("Zoom", #selector(NSWindow.performZoom)),
@@ -161,6 +170,7 @@ enum MainMenu {
                 nil,
                 item("Save to Mac", #selector(Browser.saveToMac), "s"),
                 item("Save to…", #selector(Browser.saveToMacAs), "s", [.command, .shift]),
+                item("Share…", #selector(Browser.shareItems)),
                 item("Copy Files from Mac…", #selector(Browser.addFromMac), "u"),
                 nil,
                 item("Get Info", #selector(Browser.getInfo), "i"),
@@ -193,6 +203,7 @@ enum MainMenu {
                 item($0.title, #selector(Browser.changeView), "\($0.rawValue + 1)", tag: $0.rawValue)
             } + [
                 nil,
+                group,
                 sort,
                 nil,
                 item("Bigger Icons", #selector(Browser.biggerIcons), "+"),
@@ -218,6 +229,7 @@ enum MainMenu {
                 item("Enclosing Folder in New Window", #selector(Browser.showEnclosingInNewWindow), up, [.command, .control]),
                 item("Open Selected Item", #selector(Browser.openItem), down),
                 nil,
+                item("Overview", #selector(Browser.openOverview), "o", [.command, .option]),
                 item("Phone Storage", #selector(Browser.goToStorage), "h", [.command, .shift]),
                 also(#selector(Browser.goToStorage), "c", [.command, .shift]),
                 item("Documents", #selector(Browser.goToFavorite), "o", [.command, .shift]),
