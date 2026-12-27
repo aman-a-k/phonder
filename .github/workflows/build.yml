@@ -51,6 +51,13 @@ jobs:
           /tmp/venv/bin/python scripts/demo.py /tmp/demo
           PHONDER_DEMO=/tmp/demo PHONDER_SELFTEST="$PWD/pictures" \
             perl -e 'alarm 300; exec @ARGV' dist/Phonder.app/Contents/MacOS/Phonder
+      - name: Keep the pictures on their own branch
+        if: always() && github.ref == 'refs/heads/main'
+        run: |
+          cp ~/Library/Logs/DiagnosticReports/Phonder* pictures/ 2>/dev/null || true
+          cd pictures && git init -q -b pictures && git add -A
+          git -c user.name=build -c user.email=build@users.noreply.github.com commit -qm "Pictures from ${GITHUB_SHA}"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/$GITHUB_REPOSITORY" pictures
       - uses: actions/upload-artifact@v4
         if: always()
         with:

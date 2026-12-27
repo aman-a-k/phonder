@@ -65,7 +65,10 @@ final class SelfTest {
 
     func run() async {
         try? FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
-        Problems.log = { [weak self] in self?.report.append("     message: \($0)") }
+        Problems.log = { [weak self] in
+            self?.report.append("     message: \($0)")
+            print("     message: \($0)")
+        }
         UserDefaults.standard.set(true, forKey: Preference.showPathBar)
         browser.window?.setContentSize(NSSize(width: 1100, height: 680))
         browser.window?.center()
@@ -128,6 +131,8 @@ final class SelfTest {
             browser.go(to: documents)
             browser.setMode(mode)
             await pause(0.4)
+            check("adds to the folder on screen \(mode.title)", browser.fileView?.activeFolder?.key == documents.key)
+            print("     in: \(browser.fileView?.activeFolder?.trail.map(\.name) ?? []), selected: \(browser.selected.map(\.name))")
             browser.newFolder(nil)
             await wait("makes a folder \(mode.title)") { self.onPhone("Documents/untitled folder") }
             await wait("starts renaming \(mode.title)") { self.browser.window?.firstResponder is NSTextView }
