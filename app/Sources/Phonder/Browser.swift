@@ -1,4 +1,5 @@
 import AppKit
+import Quartz
 import SwiftUI
 
 /// A Finder-style window.
@@ -359,6 +360,18 @@ final class Browser: NSWindowController, NSWindowDelegate, NSMenuItemValidation,
             return false
         }
         return true
+    }
+
+    // Quick Look. Without these, the panel opens but has nothing to show.
+
+    override func acceptsPreviewPanelControl(_ panel: QLPreviewPanel!) -> Bool { true }
+
+    override func beginPreviewPanelControl(_ panel: QLPreviewPanel!) {
+        QuickLook.shared.takeControl(of: panel, for: self)
+    }
+
+    override func endPreviewPanelControl(_ panel: QLPreviewPanel!) {
+        QuickLook.shared.giveUpControl(of: panel)
     }
 
     // Undo

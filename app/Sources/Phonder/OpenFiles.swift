@@ -141,7 +141,12 @@ final class QuickLook: NSObject, QLPreviewPanelDataSource, QLPreviewPanelDelegat
     private func load(_ nodes: [Node], open: Bool) {
         let files = nodes.filter { !$0.isFolder }.prefix(20)
         fetching?.cancel()
-        guard !files.isEmpty else { return }
+        guard !files.isEmpty else {
+            // A folder was selected: don't leave the previous file showing.
+            urls = []
+            if !open { QLPreviewPanel.shared().reloadData() }
+            return
+        }
         fetching = Task {
             // A quick run through the arrow keys shouldn't copy every file on the way.
             if !open { try? await Task.sleep(nanoseconds: 200_000_000) }
@@ -159,6 +164,21 @@ final class QuickLook: NSObject, QLPreviewPanelDataSource, QLPreviewPanelDelegat
                 panel.currentPreviewItemIndex = 0
             }
         }
+    }
+
+    /// macOS hands the shared panel to whichever window is in front.
+    func takeControl(of panel: QLPreviewPanel, for browser: Browser) {
+        panel.dataSource = self
+        panel.delegate = self
+        guard self.browser !== browser else { return }
+        self.browser = browser
+        load(browser.selected, open: false)
+    }
+
+    func giveUpControl(of panel: QLPreviewPanel) {
+        guard panel.dataSource === self else { return }
+        panel.dataSource = nil
+        panel.delegate = nil
     }
 
     func numberOfPreviewItems(in panel: QLPreviewPanel!) -> Int { urls.count }

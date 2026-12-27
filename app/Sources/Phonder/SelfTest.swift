@@ -1,4 +1,5 @@
 import AppKit
+import Quartz
 
 /// Drives the real app against the simulated phone, checks the results on disk, and takes pictures
 /// of every view. The build runs it with PHONDER_DEMO and PHONDER_SELFTEST set.
@@ -203,14 +204,48 @@ final class SelfTest {
         browser.paste(nil)
         await wait("pastes files copied in Finder") { self.onPhone("Documents/hello.txt") }
 
-        browser.fileView?.select([photos[1].key])
+        await quickLook(camera, photos)
+    }
+
+    /// The name of the file the Quick Look panel is showing.
+    private var previewed: String? {
+        guard QuickLook.shared.isOpen else { return nil }
+        return (QLPreviewPanel.shared().currentPreviewItem?.previewItemURL ?? nil)?.lastPathComponent
+    }
+
+    /// Types a key into the file list, the way the keyboard does.
+    private func type(_ keyCode: UInt16) {
+        guard let raw = CGEvent(keyboardEventSource: nil, virtualKey: keyCode, keyDown: true),
+              let event = NSEvent(cgEvent: raw) else { return check("types key \(keyCode)", false) }
+        browser.focusTarget?.keyDown(with: event)
+    }
+
+    private func quickLook(_ camera: Node, _ photos: [Node]) async {
         browser.go(to: camera)
         await pause(0.6)
-        browser.fileView?.select([photos[1].key])
-        QuickLook.shared.toggle(browser.selected, in: browser)
-        await wait("opens Quick Look") { QuickLook.shared.isOpen }
-        await pause(0.5)
-        QuickLook.shared.toggle([], in: browser)
+        for mode in [ViewMode.list, .columns, .gallery, .icons] {
+            browser.setMode(mode)
+            await pause(0.4)
+            browser.fileView?.select([photos[1].key])
+            browser.focusFiles()
+            type(49)
+            await wait("space previews the photo as \(mode)") { self.previewed == photos[1].name }
+            if mode == .icons {
+                await photograph("10-quicklook", QLPreviewPanel.shared())
+                browser.fileView?.select([photos[2].key])
+                browser.selectionChanged()
+                await wait("the preview follows the selection") { self.previewed == photos[2].name }
+            }
+            type(49)
+            await wait("space closes the preview as \(mode)") { !QuickLook.shared.isOpen }
+        }
+        if let video = camera.children?.first(where: { $0.name.hasSuffix(".mp4") }) {
+            browser.fileView?.select([video.key])
+            type(49)
+            await wait("space previews a video") { self.previewed == video.name }
+            type(49)
+            await wait("space closes the video") { !QuickLook.shared.isOpen }
+        }
     }
 
     /// AppKit looks at the physical key as well as the character.
