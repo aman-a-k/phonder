@@ -183,9 +183,28 @@ final class QuickLook: NSObject, QLPreviewPanelDataSource, QLPreviewPanelDelegat
 
     var isOpen: Bool { QLPreviewPanel.sharedPreviewPanelExists() && QLPreviewPanel.shared().isVisible }
 
-    /// Creating the panel takes a moment, so it is done before the first press of the space bar.
+    private var warmingUp: QLPreviewView?
+
+    /// The first preview of a run is slow, because macOS loads its picture viewer then. Showing a
+    /// picture to nobody shortly after launch gets that out of the way.
     func warmUp() {
-        Timer.scheduledTimer(withTimeInterval: 1, repeats: false) { _ in _ = QLPreviewPanel.shared() }
+        Task {
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
+            let picture = FileManager.default.temporaryDirectory.appendingPathComponent("phonder-warm-up.png")
+            let icon = NSApp.applicationIconImage.tiffRepresentation.flatMap(NSBitmapImageRep.init(data:))
+            try? icon?.representation(using: .png, properties: [:])?.write(to: picture)
+            RunLoop.main.perform(inModes: [.common]) {
+                MainActor.assumeIsolated {
+                    _ = QLPreviewPanel.shared()
+                    self.warmingUp = QLPreviewView(frame: NSRect(x: 0, y: 0, width: 200, height: 200), style: .normal)
+                    self.warmingUp?.previewItem = picture as NSURL
+                }
+            }
+            try? await Task.sleep(nanoseconds: 5_000_000_000)
+            warmingUp?.close()
+            warmingUp = nil
+            try? FileManager.default.removeItem(at: picture)
+        }
     }
 
     func toggle(_ nodes: [Node], in browser: Browser) {
