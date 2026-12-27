@@ -6,6 +6,9 @@ A Finder-style Mac app for the files on your Android phone. Plug the phone in ov
 icons, list, columns or gallery, with drag and drop, Quick Look, search, tabs and Finder's shortcuts.
 Nothing has to be installed on the phone.
 
+Its Overview shows what takes up space: large files, duplicates (also under other names), cache, and
+suggestions for what can go. Duplicates are compared byte for byte before one is deleted.
+
 **[Download](https://github.com/aman-a-k/phonder/releases/latest)** · [Website](https://phonder.vercel.app)
 
 Needs macOS 13 or later, on Apple silicon or Intel.

@@ -6,6 +6,9 @@ struct CopyGroup: Identifiable {
     var id: Node.Key { files[0].key }
     var keep: Node { files[0] }
     var extra: ArraySlice<Node> { files.dropFirst() }
+    @MainActor var isLatest: Bool {
+        extra.allSatisfy { ($0.modified ?? .distantPast) <= (keep.modified ?? .distantPast) }
+    }
 }
 
 /// Something that is probably not needed any more, and why.
@@ -32,14 +35,16 @@ final class Overview: ObservableObject {
     private static var known: [String: Overview] = [:]
 
     static func of(_ phone: Phone) -> Overview {
-        if let model = known[phone.id] { return model }
-        let model = Overview(phone.id)
+        // After reconnecting, a phone can use other handles, so it has to be looked through again.
+        if let model = known[phone.id], model.source === phone { return model }
+        let model = Overview(phone)
         known[phone.id] = model
         return model
     }
 
-    let phoneID: String
-    var phone: Phone? { PhoneStore.shared.phone(phoneID) }
+    private weak var source: Phone?
+    /// The phone, for as long as this connection to it lasts.
+    var phone: Phone? { source.flatMap { PhoneStore.shared.phone($0.id) === $0 && $0.state == .ready ? $0 : nil } }
 
     @Published var page = Page.summary
     @Published private(set) var stage = Stage.idle
@@ -60,7 +65,7 @@ final class Overview: ObservableObject {
     private var preferred: Set<Node.Key> = []
     private var work: Task<Void, Never>?
 
-    private init(_ phone: String) { phoneID = phone }
+    private init(_ phone: Phone) { source = phone }
 
     var isWorking: Bool {
         switch stage {
@@ -203,7 +208,7 @@ final class Overview: ObservableObject {
             let marks = Set(nodes.map(\.key))
             let groups: [JSON] = copies.compactMap { group in
                 let remove = group.extra.filter { marks.contains($0.key) }
-                return remove.isEmpty ? nil : ["keep": group.keep.reference, "remove": remove.map(\.reference)]
+                return remove.isEmpty ? nil : ["keep": group.keep.exactReference, "remove": remove.map(\.exactReference)]
             }
             let result = await TransferCenter.shared.run(
                 "Checking and deleting \(Show.count(nodes.count, "duplicate"))", symbol: "doc.on.doc", op: "removeCopies",
@@ -214,9 +219,10 @@ final class Overview: ObservableObject {
             PhoneStore.shared.filesChanged(on: phone.id)
             await PhoneStore.shared.refreshStorages(phone.id)
         } else {
-            gone = await FileActions.delete(nodes)
+            gone = await FileActions.delete(nodes, ifUnchanged: true)
         }
-        guard !gone.isEmpty else { return }
+        // Stopped halfway, so what is left isn't known.
+        guard !gone.isEmpty else { return scan() }
         let kept = chosen
         files.removeAll { gone.contains($0.key) }
         count = files.count
@@ -240,8 +246,9 @@ enum Rules {
     /// Whether removing this is harmless, because the phone or the app makes it again.
     static func isCache(_ node: Node) -> Bool {
         let names = folders(node)
-        let made: Set<String> = [".thumbnails", ".thumbs", ".stickerthumbs", ".cache", "cache", ".statuses"]
-        return names.contains(where: made.contains)
+        let made: Set<String> = [".thumbnails", ".thumbs", ".stickerthumbs", ".cache"]
+        // Outside Android's own folder, a folder called Cache may be the person's.
+        return names.contains(where: made.contains) || (names.first == "android" && names.contains("cache"))
     }
 
     /// App data is left alone, apart from the photos and files in WhatsApp.
@@ -387,7 +394,7 @@ struct OverviewView: View {
     private var copyRows: some View {
         ForEach(model.copies) { group in
             Section {
-                FileRow(node: group.keep, model: model, browser: browser, note: "Latest, stays")
+                FileRow(node: group.keep, model: model, browser: browser, note: group.isLatest ? "Latest, stays" : "Stays")
                 ForEach(Array(group.extra), id: \.key) { node in
                     FileRow(node: node, model: model, browser: browser, canKeep: true)
                 }

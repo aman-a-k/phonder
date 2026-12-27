@@ -452,4 +452,13 @@ async fn finds_and_removes_only_exact_copies() {
     assert_eq!(done["removed"].as_array().unwrap().len(), 1);
     assert_eq!(done["failed"].as_array().unwrap().len(), 1);
     assert_eq!(names(&rig.phone), ["Android", "Dir", "almost.bin", "keep.bin"]);
+
+    // Something else than what was chosen stays.
+    let mut other = almost.clone();
+    other["was"] = json!({ "name": "old.bin", "size": 3_000_000 });
+    let done = rig.ask(json!({ "op": "delete", "items": [other] })).await.unwrap().0;
+    assert_eq!(done["failed"].as_array().unwrap().len(), 1);
+    other["was"]["name"] = json!("almost.bin");
+    rig.ask(json!({ "op": "delete", "items": [other] })).await.unwrap();
+    assert_eq!(names(&rig.phone), ["Android", "Dir", "keep.bin"]);
 }

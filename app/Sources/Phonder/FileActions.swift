@@ -186,14 +186,16 @@ enum FileActions {
     }
 
     /// Deletes items for good. Returns the ones that are gone.
+    ///
+    /// With `ifUnchanged`, each one is first checked to still be what it was when it was listed.
     @discardableResult
-    static func delete(_ nodes: [Node]) async -> Set<Node.Key> {
+    static func delete(_ nodes: [Node], ifUnchanged: Bool = false) async -> Set<Node.Key> {
         let nodes = topmost(nodes).filter { !$0.isRoot }
         guard let phone = nodes.first?.key.phone else { return [] }
         var gone: Set<Node.Key> = []
         let result = await TransferCenter.shared.run(
             title("Deleting", nodes.map(\.name)), symbol: "trash", op: "delete",
-            ["phone": phone, "items": nodes.map(\.reference)]
+            ["phone": phone, "items": nodes.map { ifUnchanged ? $0.exactReference : $0.reference }]
         )
         if let result {
             let kept = Set(result.list("failed").map { $0.id("handle") })

@@ -87,12 +87,12 @@ pub async fn remove_copies(phone: &Phone, groups: &[Copies], job: &Job) -> Outco
     for group in groups {
         job.check()?;
         let kept = phone.storage(group.keep.storage)?.get_object_info(ObjectHandle(group.keep.handle)).await;
-        let kept = match kept.map_err(Fail::from) {
+        let kept = match kept.map_err(Fail::from).and_then(|info| group.keep.check(&info).map(|()| info)) {
             Ok(info) => info,
             Err(f) if f.ends_job() => return Err(f),
             // Without the one that stays, the others aren't copies any more.
             Err(_) => {
-                meter.fail("Copies", Fail::new("missing", "The file to keep is no longer on the phone, so its copies were left alone."))?;
+                meter.fail("Copies", Fail::new("missing", "The file to keep has changed or is gone, so its copies were left alone."))?;
                 continue;
             }
         };
@@ -122,6 +122,7 @@ pub async fn remove_copies(phone: &Phone, groups: &[Copies], job: &Job) -> Outco
             let storage = phone.storage(item.storage)?;
             let outcome = async {
                 let info = storage.get_object_info(ObjectHandle(item.handle)).await?;
+                item.check(&info)?;
                 if info.is_folder() || info.size != kept.size || digest(&storage, item.handle, &mut meter).await? != original {
                     return Err(Fail::new("different", "It isn’t an exact copy, so it was left alone."));
                 }

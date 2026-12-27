@@ -24,6 +24,26 @@ pub struct Item {
     pub rename: Option<String>,
     /// What to do if the name is taken. The job's own choice applies if this is absent.
     pub clash: Option<Clash>,
+    /// What the item was when it was chosen. It is only deleted if this still holds, since phones
+    /// can give a handle to another file.
+    pub was: Option<Was>,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+pub struct Was {
+    pub name: String,
+    pub size: u64,
+}
+
+impl Item {
+    pub fn check(&self, info: &ObjectInfo) -> Outcome<()> {
+        match &self.was {
+            Some(was) if was.name != info.filename || was.size != info.size => {
+                Err(Fail::new("different", "It changed since the phone was looked through, so it was left alone."))
+            }
+            _ => Ok(()),
+        }
+    }
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -259,8 +279,14 @@ pub async fn run(engine: &Arc<Engine>, job: &Job, request: Request) -> Outcome<A
                 job.check()?;
                 job.update(json!({ "progress": { "done": n, "total": total } }));
                 let storage = phone.storage(item.storage)?;
-                if let Err(e) = storage.delete(ObjectHandle(item.handle)).await {
-                    let fail = Fail::from(e);
+                let handle = ObjectHandle(item.handle);
+                let outcome = async {
+                    if item.was.is_some() {
+                        item.check(&storage.get_object_info(handle).await?)?;
+                    }
+                    Ok::<_, Fail>(storage.delete(handle).await?)
+                };
+                if let Err(fail) = outcome.await {
                     if fail.ends_job() {
                         return Err(fail);
                     }

@@ -78,6 +78,8 @@ final class Node: NSObject {
 
     /// How the engine refers to this item.
     var reference: JSON { ["storage": key.storage, "handle": key.handle] }
+    /// The same, with what the file is, so that nothing else can be deleted in its place.
+    var exactReference: JSON { reference.merging(["was": ["name": name, "size": size] as JSON]) { $1 } }
     /// How the engine refers to this folder as a destination.
     var place: JSON { ["phone": key.phone, "storage": key.storage, "folder": key.handle] }
 }
