@@ -27,8 +27,7 @@ enum FileActions {
     }
 
     private static func finished(on phone: String) {
-        PhoneStore.shared.filesChanged(on: phone)
-        Task { await PhoneStore.shared.refreshStorages(phone) }
+        PhoneStore.shared.filesChanged(on: phone, after: 1.5, storages: true)
     }
 
     /// Copies items to a folder on this Mac and returns where they ended up.
@@ -69,7 +68,7 @@ enum FileActions {
 
     /// Moves or copies items that are already on a phone.
     @discardableResult
-    static func relocate(_ items: [DraggedItem], to folder: Node, copy: Bool) async -> [UInt64] {
+    static func relocate(_ items: [DraggedItem], to folder: Node, copy: Bool, isFresh: Bool = false) async -> [UInt64] {
         guard let phone = items.first?.key.phone, let siblings = await names(in: folder) else { return [] }
         if copy, items.allSatisfy({ $0.parent == folder.key }) {
             return await duplicate(items, in: folder)
@@ -78,12 +77,23 @@ enum FileActions {
         guard !items.isEmpty else { return [] }
         let entries = items.map { ClashPrompt.Entry(name: $0.name, isFolder: $0.isFolder) }
         guard let choices = ClashPrompt.resolve(entries, existing: { siblings[$0.lowercased()] }) else { return [] }
+        let nodes = Dictionary(items.compactMap { item in PhoneStore.shared.find(item).map { (item.key, $0) } },
+                               uniquingKeysWith: { a, _ in a })
+        if !copy { PhoneStore.shared.startLeaving(items) }
         let result = await TransferCenter.shared.run(
             title(copy ? "Copying" : "Moving", items.map(\.name), to: folder.name),
             symbol: copy ? "doc.on.doc" : "folder", op: "relocate",
             ["phone": phone, "to": folder.place, "copy": copy,
-             "items": zip(items, choices).map { with($1, $0.reference) }]
+             "items": zip(items, choices).map { with($1, isFresh ? $0.knownReference : $0.reference) }]
         )
+        let moved = Self.moved(result)
+        for item in items {
+            // Replacing takes something else away from the folder, so that is left to the next listing.
+            guard let now = moved[item.key.handle], let node = nodes[item.key], zip(items, choices).allSatisfy({ $1 == nil })
+            else { continue }
+            PhoneStore.shared.arrived(node, key: folder.key.with(now.handle), name: now.name, in: folder.key)
+        }
+        if !copy { PhoneStore.shared.stopLeaving(items, gone: Set(items.map(\.key).filter { moved[$0.handle] != nil })) }
         finished(on: phone)
         if folder.key.phone != phone { finished(on: folder.key.phone) }
         return handles(result)
@@ -99,6 +109,12 @@ enum FileActions {
         return handles(result)
     }
 
+    /// The handle and name of each moved item, by the handle it had before.
+    private static func moved(_ result: JSON?) -> [UInt64: (handle: UInt64, name: String)] {
+        Dictionary((result?.list("moved") ?? []).map { ($0.id("from"), ($0.id("handle"), $0.text("name"))) },
+                   uniquingKeysWith: { a, _ in a })
+    }
+
     private static func handles(_ result: JSON?) -> [UInt64] {
         (result?["added"] as? [NSNumber] ?? []).map(\.uint64Value)
     }
@@ -106,7 +122,10 @@ enum FileActions {
     /// Lowercased names in a folder, with whether each is a folder.
     private static func names(in folder: Node) async -> [String: Bool]? {
         do {
-            let nodes = try await PhoneStore.shared.load(folder)
+            // A name that is taken after all gets a number, so what was listed before is good enough.
+            var known = folder.children
+            if known == nil { known = try await PhoneStore.shared.load(folder) }
+            let nodes = known ?? []
             return Dictionary(nodes.map { ($0.name.lowercased(), $0.isFolder) }, uniquingKeysWith: { a, _ in a })
         } catch {
             Problems.show(error)
@@ -168,21 +187,24 @@ enum FileActions {
     }
 
     /// Moves items without asking anything. A name that is taken gets a number.
-    /// `arrived` is called for each item with the name it has now.
-    static func moveKeepingBoth(_ nodes: [Node], to folder: Node, arrived: (Node, String) -> Void) async -> [UInt64] {
-        guard let phone = nodes.first?.key.phone else { return [] }
+    /// Returns the handle and name each one has now, by the handle it had before.
+    static func moveKeepingBoth(
+        _ nodes: [Node], to folder: Node, quiet: Bool = false
+    ) async -> [UInt64: (handle: UInt64, name: String)] {
+        guard let phone = nodes.first?.key.phone else { return [:] }
         let result = await TransferCenter.shared.run(
             title("Moving", nodes.map(\.name), to: folder.name), symbol: "folder", op: "relocate",
             ["phone": phone, "to": folder.place, "copy": false, "clash": Clash.keepBoth.rawValue,
-             "items": nodes.map(\.reference)]
+             "items": nodes.map(\.knownReference)],
+            quiet: quiet
         )
-        let names = Dictionary((result?.list("moved") ?? []).map { ($0.id("from"), $0.text("name")) },
-                               uniquingKeysWith: { a, _ in a })
+        let moved = Self.moved(result)
         for node in nodes {
-            if let name = names[node.key.handle] { arrived(node, name) }
+            guard let now = moved[node.key.handle] else { continue }
+            PhoneStore.shared.arrived(node, key: folder.key.with(now.handle), name: now.name, in: folder.key)
         }
         finished(on: phone)
-        return handles(result)
+        return moved
     }
 
     /// Deletes items for good. Returns the ones that are gone.
@@ -193,17 +215,17 @@ enum FileActions {
         let nodes = topmost(nodes).filter { !$0.isRoot }
         guard let phone = nodes.first?.key.phone else { return [] }
         var gone: Set<Node.Key> = []
+        let items = nodes.map(DraggedItem.init)
+        PhoneStore.shared.startLeaving(items)
         let result = await TransferCenter.shared.run(
             title("Deleting", nodes.map(\.name)), symbol: "trash", op: "delete",
             ["phone": phone, "items": nodes.map { ifUnchanged ? $0.exactReference : $0.reference }]
         )
         if let result {
             let kept = Set(result.list("failed").map { $0.id("handle") })
-            for node in nodes where !kept.contains(node.key.handle) {
-                node.parent?.children?.removeAll { $0.key == node.key }
-                gone.insert(node.key)
-            }
+            gone = Set(nodes.map(\.key).filter { !kept.contains($0.handle) })
         }
+        PhoneStore.shared.stopLeaving(items, gone: gone)
         finished(on: phone)
         return gone
     }

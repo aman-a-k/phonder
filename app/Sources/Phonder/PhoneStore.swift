@@ -50,6 +50,8 @@ extension Notification.Name {
     static let phonesChanged = Notification.Name("phonesChanged")
     /// Files changed on a phone. The object is the phone's id.
     static let filesChanged = Notification.Name("filesChanged")
+    /// The same, but the listed folders are up to date already and only have to be drawn.
+    static let filesKnown = Notification.Name("filesKnown")
 }
 
 /// Knows which phones are connected and what has been listed on them so far.
@@ -61,6 +63,8 @@ final class PhoneStore {
     /// Makers of phones that are plugged in but set to charge only.
     private(set) var charging: [String] = []
     private var changeTimers: [String: Task<Void, Never>] = [:]
+    /// When to look at each phone again, and by when at the latest.
+    private var due: [String: (at: Date, latest: Date, storages: Bool)] = [:]
 
     func start(demo: String?) {
         Engine.shared.onEvent = { [weak self] in self?.handle($0) }
@@ -129,14 +133,81 @@ final class PhoneStore {
         NotificationCenter.default.post(name: .phonesChanged, object: nil)
     }
 
-    /// Phones report every file separately, so a burst of changes becomes one refresh.
-    func filesChanged(on phone: String) {
+    /// Has the windows read their folders again soon. Phones report every file separately, and people
+    /// often delete or move several things in a row, so a burst becomes one refresh after its end.
+    func filesChanged(on phone: String, after delay: TimeInterval = 0.6, storages: Bool = false) {
+        let now = Date()
+        let old = due[phone]
+        let latest = old?.latest ?? now.addingTimeInterval(delay + 4)
+        due[phone] = (min(latest, max(old?.at ?? now, now.addingTimeInterval(delay))), latest, storages || old?.storages == true)
         guard changeTimers[phone] == nil else { return }
         changeTimers[phone] = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 600_000_000)
-            self?.changeTimers[phone] = nil
+            while let self, let next = self.due[phone], next.at > Date() || Engine.shared.waitingFor > 0 {
+                try? await Task.sleep(nanoseconds: 100_000_000)
+            }
+            guard let self else { return }
+            let wantsStorages = self.due.removeValue(forKey: phone)?.storages == true
+            self.changeTimers[phone] = nil
             NotificationCenter.default.post(name: .filesChanged, object: phone)
+            if wantsStorages { await self.refreshStorages(phone) }
         }
+    }
+
+    // What Phonder changed itself is known without asking the phone.
+
+    /// Items that are being moved or deleted, with the folder they are leaving. They are hidden there,
+    /// even if that folder is listed again before the phone is done.
+    private var leaving: [Node.Key: Node.Key] = [:]
+
+    func isLeaving(_ node: Node) -> Bool {
+        !leaving.isEmpty && node.parent != nil && leaving[node.key] == node.parent?.key
+    }
+
+    func startLeaving(_ items: [DraggedItem]) {
+        for item in items { leaving[item.key] = item.parent }
+        show(items)
+    }
+
+    /// `gone` are the ones that really left. The others show up again.
+    func stopLeaving(_ items: [DraggedItem], gone: Set<Node.Key>) {
+        for (parent, group) in Dictionary(grouping: items.filter { gone.contains($0.key) }, by: \.parent) {
+            let keys = Set(group.map(\.key))
+            for folder in loaded(parent) { folder.children?.removeAll { keys.contains($0.key) } }
+        }
+        for item in items { leaving[item.key] = nil }
+        show(items)
+    }
+
+    /// Adds an item to the folder it was moved to, if that has been listed.
+    func arrived(_ old: Node, key: Node.Key, name: String, in place: Node.Key) {
+        for folder in loaded(place) where folder.children?.contains(where: { $0.key == key }) == false {
+            folder.children?.append(Node(old, key: key, name: name, in: folder))
+        }
+    }
+
+    /// An item that has been listed.
+    func find(_ item: DraggedItem) -> Node? {
+        loaded(item.parent).lazy.compactMap { $0.children?.first { $0.key == item.key } }.first
+    }
+
+    private func show(_ items: [DraggedItem]) {
+        for phone in Set(items.map(\.key.phone)) { NotificationCenter.default.post(name: .filesKnown, object: phone) }
+    }
+
+    /// The listed folders with this key.
+    private func loaded(_ key: Node.Key?) -> [Node] {
+        guard let key, let phone = phone(key.phone) else { return [] }
+        var found: [Node] = []
+        func look(_ folder: Node) {
+            guard let children = folder.children else { return }
+            if folder.key == key { found.append(folder) }
+            for child in children where child.isFolder { look(child) }
+        }
+        phone.roots.forEach(look)
+        for folder in Browser.shownFolders where folder.key == key && !found.contains(where: { $0 === folder }) {
+            if folder.children != nil { found.append(folder) }
+        }
+        return found
     }
 
     /// Lists a folder. Items that were already known keep their identity, so views keep their place.

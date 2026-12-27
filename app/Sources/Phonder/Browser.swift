@@ -79,6 +79,8 @@ final class Browser: NSWindowController, NSWindowDelegate, NSMenuItemValidation,
         return browser
     }
 
+    /// Every folder that is on screen in some window.
+    static var shownFolders: [Node] { open.flatMap { $0.fileView?.visibleFolders ?? [] } }
     static var front: Browser? { open.first { $0.window?.isMainWindow == true } ?? open.last }
 
     private init() {
@@ -117,6 +119,7 @@ final class Browser: NSWindowController, NSWindowDelegate, NSMenuItemValidation,
         let center = NotificationCenter.default
         center.addObserver(self, selector: #selector(phonesChanged), name: .phonesChanged, object: nil)
         center.addObserver(self, selector: #selector(filesChanged), name: .filesChanged, object: nil)
+        center.addObserver(self, selector: #selector(filesKnown), name: .filesKnown, object: nil)
         center.addObserver(self, selector: #selector(preferencesChanged), name: .preferencesChanged, object: nil)
     }
 
@@ -188,6 +191,10 @@ final class Browser: NSWindowController, NSWindowDelegate, NSMenuItemValidation,
     @objc private func filesChanged(_ notification: Notification) {
         guard let id = notification.object as? String, folder?.key.phone == id, !isSearching else { return }
         reloadVisible()
+    }
+
+    @objc private func filesKnown(_ notification: Notification) {
+        if let id = notification.object as? String, folder?.key.phone == id { refreshView() }
     }
 
     @objc private func preferencesChanged() { refreshView() }
@@ -294,7 +301,7 @@ final class Browser: NSWindowController, NSWindowDelegate, NSMenuItemValidation,
 
     func arrange(_ nodes: [Node]) -> [Node] {
         let showHidden = Preference.flag(Preference.showHidden)
-        let shown = nodes.filter { (showHidden || !$0.isHidden) && !Deleted.leaving.contains($0.key) }
+        let shown = nodes.filter { (showHidden || !$0.isHidden) && !PhoneStore.shared.isLeaving($0) }
         return order.sort(shown, foldersFirst: Preference.flag(Preference.foldersFirst))
     }
 
@@ -321,7 +328,9 @@ final class Browser: NSWindowController, NSWindowDelegate, NSMenuItemValidation,
 
     /// Selects items that were just added, if their folder is still on screen.
     func reveal(_ handles: [UInt64], in folder: Node, rename: Bool = false) async {
-        guard !handles.isEmpty, (try? await PhoneStore.shared.load(folder)) != nil else { return }
+        guard !handles.isEmpty else { return }
+        let known = Set((folder.children ?? []).map(\.key.handle))
+        if !handles.allSatisfy(known.contains), (try? await PhoneStore.shared.load(folder)) == nil { return }
         guard fileView?.visibleFolders.contains(where: { $0.key == folder.key }) == true else { return }
         refreshView()
         let new = (folder.children ?? []).filter { handles.contains($0.key.handle) }
@@ -429,6 +438,8 @@ final class Browser: NSWindowController, NSWindowDelegate, NSMenuItemValidation,
         return manager
     }()
     private let textUndo = UndoManager()
+    /// For the self-test.
+    var undoManagerForTest: UndoManager { undo }
 
     func windowWillReturnUndoManager(_ window: NSWindow) -> UndoManager? {
         window.firstResponder is NSText ? textUndo : undo
@@ -646,22 +657,31 @@ final class Browser: NSWindowController, NSWindowDelegate, NSMenuItemValidation,
         let nodes = FileActions.topmost(selected).filter { !$0.isRoot }
         guard !nodes.isEmpty else { return }
         if nodes.contains(where: Deleted.holds) { return deleteImmediately(sender) }
-        // The items leave the window right away. Reloading brings back any that couldn't be moved.
+        // The items leave the window right away. Any that couldn't be moved come back.
         let gone = Set(nodes.map(\.key))
-        Deleted.leaving.formUnion(gone)
+        let items = nodes.map(DraggedItem.init)
+        let next = neighbour(of: gone)
         results.removeAll { gone.contains($0.key) }
-        refreshView()
+        PhoneStore.shared.startLeaving(items)
+        if let next { fileView?.select([next.key]) } else { selectionChanged() }
         Task {
             let handles = await Deleted.add(nodes)
-            for node in nodes where handles.count == nodes.count { node.parent?.children?.removeAll { gone.contains($0.key) } }
-            Deleted.leaving.subtract(gone)
-            if !isSearching { reloadVisible() } else if handles.count < nodes.count { search() }
+            PhoneStore.shared.stopLeaving(items, gone: handles.count == nodes.count ? gone : [])
+            if handles.count < nodes.count { if isSearching { search() } else { reloadVisible() } }
             let root = nodes[0].trail[0]
             if nodes.allSatisfy({ $0.key.storage == root.key.storage }),
                let folder = root.children?.first(where: Deleted.isFolder) {
-                canUndoMove(of: nodes.map(DraggedItem.init), now: handles, in: folder, as: "Move to Deleted")
+                canUndoMove(of: items, now: handles, in: folder, as: "Move to Deleted")
             }
         }
+    }
+
+    /// What to look at after these are gone, while a preview is open: the next item, or else the one before.
+    private func neighbour(of gone: Set<Node.Key>) -> Node? {
+        guard QuickLook.shared.isOpen || mode == .gallery else { return nil }
+        let items = shownItems
+        guard let last = items.lastIndex(where: { gone.contains($0.key) }) else { return nil }
+        return items[(last + 1)...].first ?? items[..<last].last { !gone.contains($0.key) }
     }
 
     @objc func putBack(_ sender: Any?) {
@@ -685,12 +705,13 @@ final class Browser: NSWindowController, NSWindowDelegate, NSMenuItemValidation,
     @objc func deleteImmediately(_ sender: Any?) {
         let nodes = selected
         guard !nodes.isEmpty, FileActions.confirmDelete(nodes) else { return }
+        let next = neighbour(of: Set(nodes.map(\.key)))
         Task {
-            await FileActions.delete(nodes)
-            let gone = Set(nodes.map(\.key))
+            let gone = await FileActions.delete(nodes)
             results.removeAll { gone.contains($0.key) }
-            if !isSearching { reloadVisible() } else { refreshView() }
+            refreshView()
         }
+        if let next { DispatchQueue.main.async { self.fileView?.select([next.key]) } }
     }
 
     @objc func saveToMac(_ sender: Any?) {

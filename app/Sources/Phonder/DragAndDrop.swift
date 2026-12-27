@@ -38,6 +38,11 @@ struct DraggedItem {
 
     var reference: JSON { ["storage": key.storage, "handle": key.handle] }
 
+    var knownReference: JSON {
+        guard let parent else { return reference }
+        return reference.merging(["known": ["name": name, "folder": isFolder, "parent": parent.handle] as JSON]) { $1 }
+    }
+
     var plist: JSON {
         var json: JSON = [
             "phone": key.phone, "storage": NSNumber(value: key.storage), "handle": NSNumber(value: key.handle),
@@ -227,15 +232,18 @@ enum Drop {
 
     static func accept(_ info: NSDraggingInfo, into folder: Node, browser: Browser?) -> Bool {
         let copy = operation(for: info, onto: folder) == .copy
-        return take(info.draggingPasteboard, into: folder, copy: copy, browser: browser)
+        return take(info.draggingPasteboard, into: folder, copy: copy, isFresh: true, browser: browser)
     }
 
+    /// `isFresh` says that the items were picked up just now, so what is known about them still holds.
     @discardableResult
-    static func take(_ pasteboard: NSPasteboard, into folder: Node, copy: Bool, browser: Browser?) -> Bool {
+    static func take(
+        _ pasteboard: NSPasteboard, into folder: Node, copy: Bool, isFresh: Bool = false, browser: Browser?
+    ) -> Bool {
         let items = DraggedItem.read(from: pasteboard)
         if !items.isEmpty {
             Task {
-                let added = await FileActions.relocate(items, to: folder, copy: copy)
+                let added = await FileActions.relocate(items, to: folder, copy: copy, isFresh: isFresh)
                 if !copy { (browser ?? Browser.front)?.canUndoMove(of: items, now: added, in: folder) }
                 await browser?.reveal(added, in: folder)
             }

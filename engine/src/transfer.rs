@@ -17,6 +17,8 @@ use crate::ops::{self, Item, LocalItem, Place};
 use crate::{names, Fail, Job, Outcome, Phone};
 
 const CHUNK: usize = 1 << 20;
+/// Files up to this size are fetched in one request.
+const SMALL: u64 = 4 << 20;
 
 /// What to do when the destination already has an item with that name. Two folders are always
 /// merged unless both are kept, and the choice then applies to the files inside.
@@ -29,20 +31,50 @@ pub enum Clash {
     KeepBoth,
 }
 
+/// What moving or replacing an item takes to know about it.
+#[derive(Clone, Debug)]
+pub struct Entry {
+    pub handle: ObjectHandle,
+    pub filename: String,
+    folder: bool,
+    parent: u64,
+}
+
+impl Entry {
+    fn is_folder(&self) -> bool {
+        self.folder
+    }
+
+    /// From what the app knows, or else from the phone.
+    async fn of(storage: &Storage, item: &Item) -> Outcome<Self> {
+        let handle = ObjectHandle(item.handle);
+        Ok(match &item.known {
+            Some(k) => Entry { handle, filename: k.name.clone(), folder: k.folder, parent: k.parent },
+            None => storage.get_object_info(handle).await?.into(),
+        })
+    }
+}
+
+impl From<ObjectInfo> for Entry {
+    fn from(o: ObjectInfo) -> Self {
+        Entry { handle: o.handle, folder: o.is_folder(), parent: o.parent.0, filename: o.filename }
+    }
+}
+
 /// The items of one phone folder, by name. Android ignores letter case, so this does too.
-pub struct Siblings(HashMap<String, ObjectInfo>);
+pub struct Siblings(HashMap<String, Entry>);
 
 impl Siblings {
     pub async fn of(storage: &Storage, folder: u64, job: &Job) -> Outcome<Self> {
         let items = ops::children(storage, folder, job).await?;
-        Ok(Self(items.into_iter().map(|o| (o.filename.to_lowercase(), o)).collect()))
+        Ok(Self(items.into_iter().map(|o| (o.filename.to_lowercase(), o.into())).collect()))
     }
 
     fn empty() -> Self {
         Self(HashMap::new())
     }
 
-    pub fn get(&self, name: &str) -> Option<&ObjectInfo> {
+    pub fn get(&self, name: &str) -> Option<&Entry> {
         self.0.get(&name.to_lowercase())
     }
 
@@ -50,8 +82,8 @@ impl Siblings {
         self.get(name).is_some()
     }
 
-    fn add(&mut self, info: ObjectInfo) {
-        self.0.insert(info.filename.to_lowercase(), info);
+    fn add(&mut self, entry: Entry) {
+        self.0.insert(entry.filename.to_lowercase(), entry);
     }
 }
 
@@ -145,32 +177,28 @@ struct Fetch {
 }
 
 /// Lists everything to copy, parents before children.
-async fn plan_download(phone: &Phone, items: &[(Item, String)], job: &Job) -> Outcome<Vec<Fetch>> {
+async fn plan_download(top: Fetch, job: &Job) -> Outcome<Vec<Fetch>> {
     let mut plan = Vec::new();
-    for (item, name) in items {
-        let storage = phone.storage(item.storage)?;
-        let info = storage.get_object_info(ObjectHandle(item.handle)).await?;
-        let mut stack = vec![Fetch { storage, info, path: PathBuf::from(name) }];
-        while let Some(next) = stack.pop() {
-            job.check()?;
-            if next.info.is_folder() {
-                let mut used = std::collections::HashSet::new();
-                for child in ops::children(&next.storage, next.info.handle.0, job).await? {
-                    let name = names::numbered(
-                        &names::for_mac(&child.filename),
-                        child.is_folder(),
-                        |n| used.contains(&n.to_lowercase()),
-                    );
-                    used.insert(name.to_lowercase());
-                    stack.push(Fetch {
-                        storage: next.storage.clone(),
-                        path: next.path.join(name),
-                        info: child,
-                    });
-                }
+    let mut stack = vec![top];
+    while let Some(next) = stack.pop() {
+        job.check()?;
+        if next.info.is_folder() {
+            let mut used = std::collections::HashSet::new();
+            for child in ops::children(&next.storage, next.info.handle.0, job).await? {
+                let name = names::numbered(
+                    &names::for_mac(&child.filename),
+                    child.is_folder(),
+                    |n| used.contains(&n.to_lowercase()),
+                );
+                used.insert(name.to_lowercase());
+                stack.push(Fetch {
+                    storage: next.storage.clone(),
+                    path: next.path.join(name),
+                    info: child,
+                });
             }
-            plan.push(next);
         }
+        plan.push(next);
     }
     Ok(plan)
 }
@@ -195,10 +223,8 @@ pub async fn download(
     let mut taken = std::collections::HashSet::new();
     let mut saved = Vec::new();
     for item in items {
-        let info = phone
-            .storage(item.storage)?
-            .get_object_info(ObjectHandle(item.handle))
-            .await?;
+        let storage = phone.storage(item.storage)?;
+        let info = storage.get_object_info(ObjectHandle(item.handle)).await?;
         let mut name = names::for_mac(item.rename.as_deref().unwrap_or(&info.filename));
         let choice = item.clash.unwrap_or(clash);
         let both_folders = info.is_folder() && to.join(&name).is_dir();
@@ -215,15 +241,14 @@ pub async fn download(
         }
         taken.insert(name.to_lowercase());
         saved.push(to.join(&name).to_string_lossy().into_owned());
-        wanted.push((Item { clash: Some(choice), ..item.clone() }, name));
+        wanted.push((Fetch { storage, info, path: PathBuf::from(name) }, choice));
     }
 
     let mut meter = Meter::new(job, 0, 0);
     let mut folder_dates = Vec::new();
     let mut plans = Vec::new();
-    for want in &wanted {
-        let choice = want.0.clash.unwrap_or(clash);
-        for fetch in plan_download(phone, std::slice::from_ref(want), job).await? {
+    for (top, choice) in wanted {
+        for fetch in plan_download(top, job).await? {
             if !fetch.info.is_folder() {
                 meter.total_bytes += fetch.info.size;
                 meter.total_files += 1;
@@ -302,6 +327,18 @@ async fn receive(
 ) -> Outcome<()> {
     let start = meter.bytes;
     let handle = fetch.info.handle;
+    // A small file in one piece. Streaming asks the phone about the file first, which can take
+    // longer than the file itself. Anything odd is left to the loop below.
+    if (1..=SMALL).contains(&fetch.info.size) {
+        match fetch.storage.read_range(handle, 0, fetch.info.size as u32).await.map_err(Fail::from) {
+            Ok(all) if all.len() as u64 == fetch.info.size => {
+                file.write_all(&all).await?;
+                return Ok(());
+            }
+            Err(f) if f.ends_job() => return Err(f),
+            _ => {}
+        }
+    }
     let mut offset = 0;
     let mut attempts = 0;
     loop {
@@ -473,9 +510,7 @@ async fn send_one(
         meter.end(start, send.size);
         if let Some(h) = handle {
             // A second item with this name in the same job must see this one.
-            if let Ok(info) = storage.get_object_info(h).await {
-                siblings.add(info);
-            }
+            siblings.add(Entry { handle: h, filename: name, folder: false, parent });
         }
         return Ok(handle.map(|h| h.0));
     };
@@ -494,9 +529,7 @@ async fn send_one(
             };
             match made {
                 Ok(h) => {
-                    if let Ok(info) = storage.get_object_info(h).await {
-                        siblings.add(info);
-                    }
+                    siblings.add(Entry { handle: h, filename: name, folder: true, parent });
                     (h, Siblings::empty())
                 }
                 Err(f) => {
@@ -531,7 +564,7 @@ async fn send_file(
     parent: u64,
     send: &Send,
     name: &str,
-    old: Option<&ObjectInfo>,
+    old: Option<&Entry>,
     meter: &mut Meter<'_>,
 ) -> Outcome<ObjectHandle> {
     let mut aside = None;
@@ -626,45 +659,57 @@ pub async fn relocate(
     let mut siblings = Siblings::of(&storage, to.folder, job).await?;
     let same_phone = from.id == target.id;
     let (mut added, mut failed, mut relay) = (Vec::new(), Vec::new(), Vec::new());
-    // The name each item has now, by the handle it had before.
+    // The handle and name each item has now, by the handle it had before.
     let mut moved = Vec::new();
+    // The folders above the destination, once they are needed.
+    let mut above: Option<Vec<u64>> = None;
 
     for (n, item) in items.iter().enumerate() {
         job.check()?;
         job.update(json!({ "progress": { "done": n, "total": items.len() } }));
         let source = from.storage(item.storage)?;
-        let info = source.get_object_info(ObjectHandle(item.handle)).await?;
-        let here = same_phone && item.storage == to.storage && info.parent.0 == to.folder;
+        let info = match Entry::of(&source, item).await {
+            Ok(info) => info,
+            Err(f) if f.ends_job() || items.len() == 1 => return Err(f),
+            Err(f) => {
+                failed.push(json!({ "name": "", "message": f.message }));
+                continue;
+            }
+        };
+        let here = same_phone && item.storage == to.storage && info.parent == to.folder;
         if here && !copy {
             continue;
         }
-        if same_phone && is_inside(&storage, to.folder, item.handle).await? {
-            failed.push(json!({
-                "name": info.filename,
-                "message": "A folder can’t be put inside itself.",
-            }));
-            continue;
+        if same_phone && info.is_folder() {
+            if above.is_none() {
+                above = Some(lineage(&storage, to.folder).await?);
+            }
+            if above.iter().flatten().any(|h| *h == item.handle) {
+                failed.push(json!({
+                    "name": info.filename,
+                    "message": "A folder can’t be put inside itself.",
+                }));
+                continue;
+            }
         }
         let choice = item.clash.unwrap_or(clash);
         let old = siblings.get(&info.filename).cloned();
-        let both_folders = info.is_folder() && old.as_ref().is_some_and(ObjectInfo::is_folder);
+        let both_folders = info.is_folder() && old.as_ref().is_some_and(Entry::is_folder);
         if old.is_some() && choice == Clash::Skip && !both_folders {
             continue;
         }
         // The phone can do it by itself unless folders have to be merged or a copy needs a new name.
         if same_phone && (old.is_none() || !(copy || both_folders && choice != Clash::KeepBoth)) {
             let done = if copy {
-                storage_copy(&source, &info, to).await.map_err(Fail::from)
+                storage_copy(&source, &info, to).await
             } else {
                 move_within(&source, &storage, &info, to, old.as_ref(), choice, &siblings, job).await
             };
             match done {
-                Ok(handle) => {
-                    added.push(handle.0);
-                    if let Ok(now) = storage.get_object_info(handle).await {
-                        moved.push(json!({ "from": item.handle, "name": now.filename }));
-                        siblings.add(now);
-                    }
+                Ok(now) => {
+                    added.push(now.handle.0);
+                    moved.push(json!({ "from": item.handle, "handle": now.handle.0, "name": now.filename }));
+                    siblings.add(now);
                     continue;
                 }
                 Err(fail) if fail.ends_job() => return Err(fail),
@@ -687,7 +732,7 @@ pub async fn relocate(
                 }
                 if let Some(handle) = arrived.first().and_then(Value::as_u64) {
                     if let Ok(now) = storage.get_object_info(ObjectHandle(handle)).await {
-                        moved.push(json!({ "from": item.handle, "name": now.filename }));
+                        moved.push(json!({ "from": item.handle, "handle": handle, "name": now.filename }));
                     }
                 }
                 added.extend(arrived.iter().filter_map(Value::as_u64));
@@ -705,24 +750,24 @@ pub async fn relocate(
 async fn move_within(
     source: &Storage,
     storage: &Storage,
-    info: &ObjectInfo,
+    info: &Entry,
     to: &Place,
-    old: Option<&ObjectInfo>,
+    old: Option<&Entry>,
     clash: Clash,
     siblings: &Siblings,
     job: &Job,
-) -> Outcome<ObjectHandle> {
+) -> Outcome<Entry> {
     let into = ObjectHandle(to.folder);
-    let mut renamed = false;
+    let mut name = info.filename.clone();
     let mut aside = None;
     if let Some(old) = old {
         if clash == Clash::KeepBoth {
-            let around = Siblings::of(source, info.parent.0, job).await?;
+            let around = Siblings::of(source, info.parent, job).await?;
             let free = names::numbered(&info.filename, info.is_folder(), |n| {
                 siblings.has(n) || around.has(n)
             });
             source.rename(info.handle, &free).await?;
-            renamed = true;
+            name = free;
         } else {
             storage.rename(old.handle, &format!(".phonder-{}-old", job.id)).await?;
             aside = Some(old);
@@ -730,7 +775,7 @@ async fn move_within(
     }
     let moved = source.move_object(info.handle, into, Some(storage.id())).await;
     if moved.is_err() {
-        if renamed {
+        if name != info.filename {
             let _ = source.rename(info.handle, &info.filename).await;
         }
         if let Some(old) = aside {
@@ -740,29 +785,29 @@ async fn move_within(
         storage.delete(old.handle).await?;
     }
     moved?;
-    Ok(info.handle)
+    Ok(Entry { filename: name, parent: to.folder, ..info.clone() })
 }
 
 async fn storage_copy(
     source: &Storage,
-    info: &ObjectInfo,
+    info: &Entry,
     to: &Place,
-) -> Result<ObjectHandle, mtp_rs::Error> {
-    source
+) -> Outcome<Entry> {
+    let handle = source
         .copy_object(info.handle, ObjectHandle(to.folder), Some(mtp_rs::StorageId(to.storage)))
-        .await
+        .await?;
+    Ok(Entry { handle, parent: to.folder, ..info.clone() })
 }
 
-/// Whether `folder` is `ancestor` or lies somewhere below it.
-async fn is_inside(storage: &Storage, folder: u64, ancestor: u64) -> Outcome<bool> {
+/// The folder and every folder above it.
+async fn lineage(storage: &Storage, folder: u64) -> Outcome<Vec<u64>> {
+    let mut found = Vec::new();
     let mut at = folder;
     while at != 0 {
-        if at == ancestor {
-            return Ok(true);
-        }
+        found.push(at);
         at = storage.get_object_info(ObjectHandle(at)).await?.parent.0;
     }
-    Ok(false)
+    Ok(found)
 }
 
 async fn pass_through(

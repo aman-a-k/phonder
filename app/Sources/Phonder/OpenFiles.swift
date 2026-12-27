@@ -48,7 +48,7 @@ final class LocalCopies {
     }
 
     func location(of node: Node) -> URL {
-        folder.appendingPathComponent(Thumbnails.key(node), isDirectory: true)
+        folder.appendingPathComponent(Thumbnails.exactKey(node), isDirectory: true)
             .appendingPathComponent(node.name.replacingOccurrences(of: "/", with: "_"))
     }
 
@@ -68,7 +68,7 @@ final class LocalCopies {
     func prepare(_ node: Node) async -> URL? {
         if let url = existing(node) { return url }
         guard Self.isSmall(node) else { return nil }
-        let key = Thumbnails.key(node)
+        let key = Thumbnails.exactKey(node)
         if let running = preparing[key] { return await running.value }
         let url = location(of: node)
         let task = Task { () -> URL? in

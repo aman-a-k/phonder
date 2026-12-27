@@ -5,9 +5,6 @@ import AppKit
 @MainActor
 enum Deleted {
     static let name = "Deleted"
-    /// Items on their way to Deleted. They are hidden meanwhile, even if a folder is listed again
-    /// before the phone has moved them.
-    static var leaving: Set<Node.Key> = []
     private static var last: Task<[UInt64], Never>?
 
     /// Whether this is the Deleted folder or something in it.
@@ -55,16 +52,23 @@ enum Deleted {
         let nodes = FileActions.topmost(nodes).filter { !$0.isRoot && !holds($0) }
         var moved: [UInt64] = []
         for (_, group) in Dictionary(grouping: nodes, by: \.key.storage) {
-            do {
-                guard let folder = try await findOrMake(on: root(of: group[0])) else { continue }
-                let handles = await FileActions.moveKeepingBoth(group, to: folder) { node, newName in
-                    remember(node, as: newName)
-                }
-                folder.children = nil
-                moved += handles
-            } catch {
-                Problems.show(error, during: "Moving to Deleted")
+            let root = root(of: group[0])
+            var done: [UInt64: (handle: UInt64, name: String)] = [:]
+            // The folder is nearly always where it was. Only if that doesn't work, look for it again.
+            if let known = root.children?.first(where: isFolder) {
+                done = await FileActions.moveKeepingBoth(group, to: known, quiet: true)
             }
+            let rest = group.filter { done[$0.key.handle] == nil }
+            if !rest.isEmpty {
+                do {
+                    guard let folder = try await findOrMake(on: root) else { continue }
+                    done.merge(await FileActions.moveKeepingBoth(rest, to: folder)) { $1 }
+                } catch {
+                    Problems.show(error, during: "Moving to Deleted")
+                }
+            }
+            remember(group.compactMap { node in done[node.key.handle].map { (node, $0.name) } })
+            moved += group.compactMap { done[$0.key.handle]?.handle }
         }
         return moved
     }
@@ -73,11 +77,15 @@ enum Deleted {
 
     private static func recordKey(_ node: Node) -> String { "deleted.\(node.key.phone).\(node.key.storage)" }
 
-    private static func remember(_ node: Node, as newName: String) {
-        let folder = node.parent?.trail.dropFirst().map(\.name).joined(separator: "/") ?? ""
-        var records = UserDefaults.standard.dictionary(forKey: recordKey(node)) ?? [:]
-        records[newName] = ["folder": folder, "name": node.name]
-        UserDefaults.standard.set(records, forKey: recordKey(node))
+    /// Notes where items of one storage came from, by the names they have now.
+    private static func remember(_ items: [(node: Node, newName: String)]) {
+        guard let first = items.first?.node else { return }
+        var records = UserDefaults.standard.dictionary(forKey: recordKey(first)) ?? [:]
+        for (node, newName) in items {
+            let folder = node.parent?.trail.dropFirst().map(\.name).joined(separator: "/") ?? ""
+            records[newName] = ["folder": folder, "name": node.name]
+        }
+        UserDefaults.standard.set(records, forKey: recordKey(first))
     }
 
     private static func record(_ node: Node) -> (folder: String, name: String)? {
@@ -102,10 +110,12 @@ enum Deleted {
                 continue
             }
             let isFree = !siblings.contains { $0.name.caseInsensitiveCompare(record.name) == .orderedSame }
-            let handles = await FileActions.moveKeepingBoth([node], to: folder) { _, _ in }
-            guard let handle = handles.first else { continue }
+            let item = DraggedItem(node)
+            PhoneStore.shared.startLeaving([item])
+            let handle = await FileActions.moveKeepingBoth([node], to: folder)[node.key.handle]?.handle
+            PhoneStore.shared.stopLeaving([item], gone: handle == nil ? [] : [node.key])
+            guard let handle else { continue }
             forget(node)
-            node.parent?.children?.removeAll { $0.key == node.key }
             if isFree, record.name != node.name {
                 let back = Node(key: .init(phone: node.key.phone, storage: node.key.storage, handle: handle),
                                 name: node.name, isFolder: node.isFolder, parent: folder)

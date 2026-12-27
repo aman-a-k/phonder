@@ -27,6 +27,16 @@ pub struct Item {
     /// What the item was when it was chosen. It is only deleted if this still holds, since phones
     /// can give a handle to another file.
     pub was: Option<Was>,
+    /// What the app already knows about it. Asking the phone again takes a while for a photo,
+    /// because Android opens the file for that.
+    pub known: Option<Known>,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+pub struct Known {
+    pub name: String,
+    pub folder: bool,
+    pub parent: u64,
 }
 
 #[derive(Deserialize, Clone, Debug)]

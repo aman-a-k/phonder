@@ -332,7 +332,30 @@ async fn moving_a_folder_can_keep_both() {
     assert_eq!(names(&rig.phone.join("Box/Work")), ["b.txt"]);
     assert_eq!(names(&rig.phone.join("Box/Work 2")), ["a.txt"]);
     assert_eq!(names(&rig.phone), ["Box"]);
-    assert_eq!(done["moved"], json!([{ "from": item["handle"], "name": "Work 2" }]));
+    assert_eq!(done["moved"], json!([{ "from": item["handle"], "handle": item["handle"], "name": "Work 2" }]));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn moves_what_the_app_already_knows() {
+    let rig = Rig::new("known", |p| {
+        write(p.join("a.txt"), "new");
+        write(p.join("Box/a.txt"), "old");
+        write(p.join("Box/In/c.txt"), "c");
+    })
+    .await;
+    let boxed = rig.at("Box").await;
+    let mut item = rig.item("a.txt").await;
+    item["known"] = json!({ "name": "a.txt", "folder": false, "parent": 0 });
+    let done = rig.ask(json!({ "op": "relocate", "items": [item], "to": rig.place(boxed) })).await.unwrap().0;
+    assert_eq!(done["moved"][0]["name"], "a 2.txt");
+    assert_eq!(names(&rig.phone.join("Box")), ["In", "a 2.txt", "a.txt"]);
+
+    // A folder still can't go inside itself.
+    let mut own = rig.item("Box").await;
+    own["known"] = json!({ "name": "Box", "folder": true, "parent": 0 });
+    let inside = rig.at("Box/In").await;
+    let done = rig.ask(json!({ "op": "relocate", "items": [own], "to": rig.place(inside) })).await.unwrap().0;
+    assert_eq!(done["failed"].as_array().unwrap().len(), 1);
 }
 
 #[tokio::test(flavor = "multi_thread")]

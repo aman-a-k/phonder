@@ -1,5 +1,6 @@
 import CPhonder
 import Foundation
+import os
 
 typealias JSON = [String: Any]
 
@@ -30,6 +31,15 @@ final class Engine {
     var onEvent: ((JSON) -> Void)?
     private var pending: [UInt64: Pending] = [:]
     private var lastID: UInt64 = 0
+    /// Things the person is waiting for. The phone does one thing at a time, so icons let these go first.
+    private(set) var waitingFor = 0
+    private static let urgent: Set<String> = ["relocate", "delete", "list", "rename", "newFolder"]
+    private static let log = Logger(subsystem: "com.phonder.app", category: "phone")
+
+    /// Waits while the person is waiting for something else, but never for long.
+    func letOthersGoFirst() async {
+        for _ in 0..<100 where waitingFor > 0 { try? await Task.sleep(nanoseconds: 20_000_000) }
+    }
 
     func start(demo: String?) {
         let callback: phonder_callback = { json, jsonLength, data, dataLength in
@@ -58,6 +68,14 @@ final class Engine {
         request["op"] = op
         let body = try JSONSerialization.data(withJSONObject: request)
         let text = String(decoding: body, as: UTF8.self)
+        let isUrgent = Self.urgent.contains(op)
+        let start = DispatchTime.now().uptimeNanoseconds
+        if isUrgent { waitingFor += 1 }
+        defer {
+            if isUrgent { waitingFor -= 1 }
+            let spent = (DispatchTime.now().uptimeNanoseconds - start) / 1_000_000
+            if isUrgent || spent > 250 { Self.log.notice("\(op, privacy: .public) took \(spent) ms") }
+        }
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 pending[id] = Pending(finish: { continuation.resume(with: $0) }, update: update)

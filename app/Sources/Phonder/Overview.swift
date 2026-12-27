@@ -216,8 +216,7 @@ final class Overview: ObservableObject {
             for item in result?.list("removed") ?? [] {
                 gone.insert(.init(phone: phone.id, storage: item.id("storage"), handle: item.id("handle")))
             }
-            PhoneStore.shared.filesChanged(on: phone.id)
-            await PhoneStore.shared.refreshStorages(phone.id)
+            PhoneStore.shared.filesChanged(on: phone.id, storages: true)
         } else {
             gone = await FileActions.delete(nodes, ifUnchanged: true)
         }

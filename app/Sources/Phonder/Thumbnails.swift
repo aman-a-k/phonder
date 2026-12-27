@@ -1,5 +1,6 @@
 import AVFoundation
 import AppKit
+import CryptoKit
 import ImageIO
 import QuickLookThumbnailing
 import UniformTypeIdentifiers
@@ -15,7 +16,10 @@ final class Thumbnails {
     }
 
     private let memory = NSCache<NSString, NSImage>()
-    private var failed: Set<String> = []
+    /// How often each picture couldn't be made. After three times its file keeps the plain icon.
+    private var failed: [String: Int] = [:]
+    /// The picture being made right now.
+    private var current: String?
     private var queue: [(key: String, node: Node)] = []
     private var listeners: [String: [UUID: (NSImage?) -> Void]] = [:]
     private var isBusy = false
@@ -25,11 +29,13 @@ final class Thumbnails {
     private static let wholeFileLimit: Int64 = 25_000_000
     /// Larger documents keep their icon, since the whole file has to be read to draw the first page.
     private static let documentLimit: Int64 = 25_000_000
+    /// A smaller picture than this from the phone looks blurred as a large icon.
+    private static let sharpEnough = 200
     private static let headLength = 192 * 1024
     nonisolated private static let pixels = 512
 
     private init() {
-        memory.countLimit = 3000
+        memory.totalCostLimit = 700_000_000
         folder = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("com.phonder.app/Thumbnails", isDirectory: true)
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -41,7 +47,16 @@ final class Thumbnails {
         }
     }
 
+    /// Names a picture by what the file is, not by where it is. So a file keeps its picture when it is
+    /// moved, and when the phone numbers its files anew, as Android does on every connection.
     static func key(_ node: Node) -> String {
+        guard let modified = node.modified else { return exactKey(node) }
+        let facts = "\(node.name)|\(node.size)|\(Int(modified.timeIntervalSince1970))"
+        return SHA256.hash(data: Data(facts.utf8)).prefix(16).map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// Names one file on one phone.
+    static func exactKey(_ node: Node) -> String {
         let stamp = Int(node.modified?.timeIntervalSince1970 ?? 0)
         let safePhone = node.key.phone.filter { $0.isLetter || $0.isNumber || $0 == "-" }
         return "\(safePhone)-\(node.key.storage)-\(node.key.handle)-\(node.size)-\(stamp)"
@@ -96,14 +111,43 @@ final class Thumbnails {
             deliver(image)
             return {}
         }
-        guard !failed.contains(key) else { return {} }
+        guard failed[key, default: 0] < 3 else { return {} }
         let ticket = UUID()
         listeners[key, default: [:]][ticket] = deliver
+        let forget = { [weak self] in _ = self?.listeners[key]?.removeValue(forKey: ticket) }
+        if key == current { return forget }
+        let file = folder.appendingPathComponent(key + ".jpg")
+        guard !FileManager.default.fileExists(atPath: file.path) else {
+            // Saved pictures don't have to wait for the phone.
+            Task {
+                let saved = await Self.load(file)
+                if let saved { self.deliver(NSImage(cgImage: saved, size: .zero), for: key) } else {
+                    try? FileManager.default.removeItem(at: file)
+                    enqueue(node, key)
+                }
+            }
+            return forget
+        }
+        enqueue(node, key)
+        return forget
+    }
+
+    private func deliver(_ image: NSImage, for key: String) {
+        memory.setObject(image, forKey: key as NSString, cost: Int(image.size.width * image.size.height * 4))
+        let waiting = listeners.removeValue(forKey: key) ?? [:]
+        waiting.values.forEach { $0(image) }
+    }
+
+    nonisolated private static func load(_ file: URL) async -> CGImage? {
+        guard let data = try? Data(contentsOf: file) else { return nil }
+        return await decode(data, onlyEmbedded: false)
+    }
+
+    private func enqueue(_ node: Node, _ key: String) {
         // What was asked for last is what is on screen now, so it goes first.
         queue.removeAll { $0.key == key }
         queue.append((key, node))
         next()
-        return { [weak self] in self?.listeners[key]?[ticket] = nil }
     }
 
     private func next() {
@@ -116,21 +160,35 @@ final class Thumbnails {
                 continue
             }
             isBusy = true
+            current = key
             Task {
+                let problems = PhoneFile.problems
                 let image = await self.make(node, key)
-                if let image { self.memory.setObject(image, forKey: key as NSString) } else { self.failed.insert(key) }
-                let waiting = self.listeners.removeValue(forKey: key) ?? [:]
-                waiting.values.forEach { $0(image) }
                 self.isBusy = false
+                self.current = nil
+                if let image {
+                    self.deliver(image, for: key)
+                } else {
+                    // A file without a picture stays without one. A phone that was busy is asked again.
+                    let mayWork = PhoneFile.problems != problems
+                    self.failed[key] = mayWork ? self.failed[key, default: 0] + 1 : 3
+                    if self.failed[key]! < 3 { self.retry(node, key) } else { self.listeners[key] = nil }
+                }
                 self.next()
             }
             return
         }
     }
 
+    private func retry(_ node: Node, _ key: String) {
+        Task {
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
+            if listeners[key]?.isEmpty == false { enqueue(node, key) }
+        }
+    }
+
     private func make(_ node: Node, _ key: String) async -> NSImage? {
         let file = folder.appendingPathComponent(key + ".jpg")
-        if let saved = NSImage(contentsOf: file) { return saved }
         let picture: CGImage?
         if node.isVideo {
             picture = await frame(of: node)
@@ -149,15 +207,18 @@ final class Thumbnails {
     private func photo(_ node: Node) async -> CGImage? {
         // Camera photos carry a small preview near the start, along with which way is up.
         let length = Int(min(Int64(Self.headLength), node.size))
-        if let head = try? await PhoneFile.read(node, 0, length),
+        if let head = try? await PhoneFile.read(node, 0, length, inBackground: true),
            let image = await Self.decode(head, onlyEmbedded: Int64(length) < node.size) { return image }
-        if node.size <= Self.wholeFileLimit, let whole = await PhoneFile.readAll(node) {
-            return await Self.decode(whole, onlyEmbedded: false)
-        }
+        // The phone can make a small picture itself. Reading a whole photo takes many times as long.
+        await Engine.shared.letOthersGoFirst()
         let answer = try? await Engine.shared.call(
             "thumbnail", node.reference.merging(["phone": node.key.phone]) { $1 })
-        guard let data = answer?.data else { return nil }
-        return await Self.decode(data, onlyEmbedded: false)
+        var small: CGImage?
+        if let data = answer?.data { small = await Self.decode(data, onlyEmbedded: false) }
+        if let small, max(small.width, small.height) >= Self.sharpEnough { return small }
+        if node.size <= Self.wholeFileLimit, let whole = await PhoneFile.readAll(node, inBackground: true),
+           let image = await Self.decode(whole, onlyEmbedded: false) { return image }
+        return small
     }
 
     nonisolated private static func decode(_ data: Data, onlyEmbedded: Bool) async -> CGImage? {
@@ -199,12 +260,12 @@ final class Thumbnails {
         let copy = LocalCopies.shared.existing(node)
         if node.isPDF {
             var data = copy.flatMap { try? Data(contentsOf: $0) }
-            if data == nil { data = await PhoneFile.readAll(node) }
+            if data == nil { data = await PhoneFile.readAll(node, inBackground: true) }
             guard let data else { return nil }
             return await Self.firstPage(of: data, pixels: CGFloat(Self.pixels))
         }
         if let copy { return await Self.drawing(of: copy) }
-        guard let data = await PhoneFile.readAll(node) else { return nil }
+        guard let data = await PhoneFile.readAll(node, inBackground: true) else { return nil }
         let place = FileManager.default.temporaryDirectory.appendingPathComponent("phonder-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: place) }
         let file = place.appendingPathComponent(node.name.replacingOccurrences(of: "/", with: "_"))
@@ -289,18 +350,29 @@ final class Thumbnails {
 /// Reads parts of a file on the phone.
 @MainActor
 enum PhoneFile {
-    static func read(_ node: Node, _ offset: Int64, _ length: Int) async throws -> Data {
+    /// How many reads have failed so far.
+    private(set) static var problems = 0
+
+    /// Reads `inBackground` give way to what the person is waiting for.
+    static func read(_ node: Node, _ offset: Int64, _ length: Int, inBackground: Bool = false) async throws -> Data {
         guard length > 0 else { return Data() }
-        let answer = try await Engine.shared.call("read", node.reference.merging(
-            ["phone": node.key.phone, "offset": offset, "length": length]) { $1 })
-        return answer.data ?? Data()
+        if inBackground { await Engine.shared.letOthersGoFirst() }
+        do {
+            let answer = try await Engine.shared.call("read", node.reference.merging(
+                ["phone": node.key.phone, "offset": offset, "length": length]) { $1 })
+            return answer.data ?? Data()
+        } catch {
+            if (error as? EngineError)?.isCancel != true { problems += 1 }
+            throw error
+        }
     }
 
-    static func readAll(_ node: Node) async -> Data? {
+    static func readAll(_ node: Node, inBackground: Bool = false) async -> Data? {
         var data = Data()
         while Int64(data.count) < node.size {
-            let length = Int(min(4_000_000, node.size - Int64(data.count)))
-            guard let part = try? await read(node, Int64(data.count), length), !part.isEmpty else { return nil }
+            let length = Int(min(inBackground ? 1_000_000 : 4_000_000, node.size - Int64(data.count)))
+            guard let part = try? await read(node, Int64(data.count), length, inBackground: inBackground), !part.isEmpty
+            else { return nil }
             data.append(part)
         }
         return data

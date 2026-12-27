@@ -4,7 +4,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-VERSION="${VERSION:-1.2.0}"
+VERSION="${VERSION:-1.2.1}"
 export MACOSX_DEPLOYMENT_TARGET=13.0
 APP=dist/Phonder.app
 rm -rf dist

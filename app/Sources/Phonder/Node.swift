@@ -8,6 +8,9 @@ final class Node: NSObject {
         let phone: String
         let storage: UInt64
         let handle: UInt64
+
+        /// Another item on the same storage.
+        func with(_ handle: UInt64) -> Key { Key(phone: phone, storage: storage, handle: handle) }
     }
 
     let key: Key
@@ -26,6 +29,15 @@ final class Node: NSObject {
         self.name = name
         self.isFolder = isFolder
         self.parent = parent
+    }
+
+    /// The same item after it was moved.
+    convenience init(_ old: Node, key: Key, name: String, in parent: Node) {
+        self.init(key: key, name: name, isFolder: old.isFolder, parent: parent)
+        size = old.size
+        modified = old.modified
+        created = old.created
+        pixels = old.pixels
     }
 
     convenience init(_ json: JSON, in parent: Node) {
@@ -78,6 +90,8 @@ final class Node: NSObject {
 
     /// How the engine refers to this item.
     var reference: JSON { ["storage": key.storage, "handle": key.handle] }
+    /// The same, with what is known about it, so that the phone doesn't have to be asked.
+    var knownReference: JSON { DraggedItem(self).knownReference }
     /// The same, with what the file is, so that nothing else can be deleted in its place.
     var exactReference: JSON { reference.merging(["was": ["name": name, "size": size] as JSON]) { $1 } }
     /// How the engine refers to this folder as a destination.

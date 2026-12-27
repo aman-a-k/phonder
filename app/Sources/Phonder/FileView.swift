@@ -157,6 +157,10 @@ final class FileIconView: NSImageView {
     required init?(coder: NSCoder) { fatalError("not used") }
 
     func show(_ node: Node) {
+        if showsPicture, let old = self.node, node.hasPicture, Thumbnails.key(old) == Thumbnails.key(node) {
+            self.node = node
+            return
+        }
         clear()
         self.node = node
         image = node.icon

@@ -8,6 +8,7 @@ final class IconsViewController: NSViewController, FileView, NSCollectionViewDat
     private let layout = NSCollectionViewFlowLayout()
     private var folder: Node?
     private var groups: [FileGroup] = []
+    private var shown: [Node.Key: Shown] = [:]
     private var items: [Node] { groups.flatMap(\.nodes) }
     var onSelect: (() -> Void)?
 
@@ -99,6 +100,7 @@ final class IconsViewController: NSViewController, FileView, NSCollectionViewDat
     func display(_ folder: Node?, items: [Node]) {
         self.folder = folder
         arrange(items)
+        shown = Dictionary(items.map { ($0.key, Shown($0)) }, uniquingKeysWith: { a, _ in a })
         grid.reloadData()
         grid.deselectAll(nil)
         view.layoutSubtreeIfNeeded()
@@ -108,10 +110,60 @@ final class IconsViewController: NSViewController, FileView, NSCollectionViewDat
 
     func refresh(items: [Node]) {
         let keys = Set(selected.map(\.key))
+        let before = groups
+        let old = shown
         arrange(items)
-        grid.reloadData()
-        grid.selectionIndexPaths = paths(keys)
+        shown = Dictionary(items.map { ($0.key, Shown($0)) }, uniquingKeysWith: { a, _ in a })
+        if !change(from: before, old) { grid.reloadData() }
+        let paths = paths(keys)
+        if grid.selectionIndexPaths != paths { grid.selectionIndexPaths = paths }
         if strip, grid.selectionIndexPaths.isEmpty, !items.isEmpty { setSelection([IndexPath(item: 0, section: 0)]) }
+    }
+
+    /// What an item looked like when it was last drawn.
+    private struct Shown: Equatable {
+        let node: ObjectIdentifier
+        let name: String
+        let size: Int64
+        let modified: Date?
+        let count: Int?
+
+        @MainActor
+        init(_ node: Node) {
+            self.node = ObjectIdentifier(node)
+            name = node.name
+            size = node.size
+            modified = node.modified
+            count = node.children?.count
+        }
+    }
+
+    /// Adds, removes and redraws only what is different, so that everything else stays as it is.
+    /// Returns `false` if it is simpler to draw all of it again.
+    private func change(from before: [FileGroup], _ old: [Node.Key: Shown]) -> Bool {
+        guard before.map(\.title) == groups.map(\.title), !before.isEmpty,
+              grid.numberOfSections == before.count,
+              before.indices.allSatisfy({ grid.numberOfItems(inSection: $0) == before[$0].nodes.count }) else { return false }
+        var gone: Set<IndexPath> = [], new: Set<IndexPath> = [], altered: Set<IndexPath> = []
+        for section in before.indices {
+            let (was, now) = (before[section].nodes.map(\.key), groups[section].nodes.map(\.key))
+            let (had, has) = (Set(was), Set(now))
+            // Only what is the same in both has to be in the same order.
+            guard was.filter(has.contains) == now.filter(had.contains) else { return false }
+            for (index, key) in was.enumerated() where !has.contains(key) { gone.insert([section, index]) }
+            for (index, key) in now.enumerated() {
+                if !had.contains(key) { new.insert([section, index]) }
+                else if old[key] != shown[key] { altered.insert([section, index]) }
+            }
+        }
+        if !gone.isEmpty || !new.isEmpty {
+            grid.performBatchUpdates {
+                grid.deleteItems(at: gone)
+                grid.insertItems(at: new)
+            }
+        }
+        if !altered.isEmpty { grid.reloadItems(at: altered) }
+        return true
     }
 
     private func paths(_ keys: Set<Node.Key>) -> Set<IndexPath> {

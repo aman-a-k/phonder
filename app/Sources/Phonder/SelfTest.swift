@@ -145,6 +145,7 @@ final class SelfTest {
         await editing()
         await copying()
         await deleting()
+        await speed()
         await grouping()
         await tidying()
         await handing()
@@ -291,6 +292,61 @@ final class SelfTest {
         let urls = NSPasteboard.general.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]
         check("⌘C gives other apps a real file", urls?.count == 1 && urls?.first?.lastPathComponent == video.name)
         check("⌘C still knows the phone item", DraggedItem.read(from: .general).first?.key == video.key)
+    }
+
+    /// Deleting and moving must not disturb the other items, or keep the person waiting.
+    private func speed() async {
+        guard let camera = await node("DCIM/Camera"), let pictures = await node("Pictures") else {
+            return check("finds the camera folder", false)
+        }
+        browser.setMode(.icons)
+        browser.go(to: camera)
+        func icons(_ view: NSView?) -> [FileIconView] {
+            guard let view else { return [] }
+            return (view as? FileIconView).map { [$0] } ?? view.subviews.flatMap(icons)
+        }
+        func onScreen() -> [FileIconView] { icons(browser.fileView?.view).filter { $0.node != nil } }
+        await wait("shows every picture") { onScreen().count >= 11 && onScreen().allSatisfy(\.showsPicture) }
+        let photos = browser.shownItems.filter(\.isImage)
+        guard photos.count > 4 else { return check("has photos", false) }
+
+        // With the preview open, it goes on to the next photo.
+        browser.fileView?.select([photos[1].key])
+        browser.previewItems(nil)
+        await pause(1.2)
+        let start = Date()
+        browser.deleteItems(nil)
+        let shown = Date().timeIntervalSince(start)
+        check("a deleted file leaves the window within 50 ms", shown < 0.05 && !browser.shownItems.contains { $0.key == photos[1].key })
+        check("the preview goes on to the next file", browser.selected.first?.key == photos[2].key)
+        var lost = false
+        var taken: TimeInterval?
+        while Date().timeIntervalSince(start) < 3.5 {
+            await pause(0.02)
+            if !onScreen().allSatisfy(\.showsPicture) { lost = true }
+            if taken == nil, onPhone("Deleted/\(photos[1].name)") { taken = Date().timeIntervalSince(start) }
+        }
+        check("the other files keep their pictures", !lost && onScreen().count >= 10)
+        check("a deleted file is in Deleted soon", (taken ?? 9) < 0.5)
+        report.append(String(format: "     deleting: window %.0f ms, phone %.0f ms", shown * 1000, (taken ?? 9) * 1000))
+        if QuickLook.shared.isOpen { browser.previewItems(nil) }
+        browser.undoManagerForTest.undo()
+        await wait("⌘Z brings the photo back") { self.onPhone("DCIM/Camera/\(photos[1].name)") }
+
+        // Moving to a folder that has been listed.
+        await pause(1)
+        let items = photos.prefix(4).compactMap { photo in browser.shownItems.first { $0.name == photo.name } }.map(DraggedItem.init)
+        let began = Date()
+        let handles = await FileActions.relocate(items, to: pictures, copy: false, isFresh: true)
+        let spent = Date().timeIntervalSince(began)
+        report.append(String(format: "     moving 4 files: %.0f ms", spent * 1000))
+        check("moves files quickly", handles.count == 4 && spent < 0.5)
+        check("moved files leave their folder", !browser.shownItems.contains { node in items.contains { $0.key == node.key } })
+        check("moved files are in the new folder", handles.allSatisfy { handle in pictures.children?.contains { $0.key.handle == handle } == true })
+        let back = zip(items, handles).map { DraggedItem(key: pictures.key.with($1), parent: pictures.key, name: $0.name, isFolder: false) }
+        _ = await FileActions.relocate(back, to: camera, copy: false)
+        await wait("moves them back") { items.allSatisfy { self.onPhone("DCIM/Camera/\($0.name)") } }
+        await pause(2.5)
     }
 
     private func deleting() async {
