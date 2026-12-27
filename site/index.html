@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Phonder: your Android phone, in a Finder-style window</title>
+<meta name="description" content="A free Mac app that shows the files on your Android phone the way Finder shows the files on your Mac. Works over USB with nothing to install on the phone.">
+<meta property="og:title" content="Phonder">
+<meta property="og:description" content="Your Android phone, in a Finder-style window on your Mac.">
+<meta property="og:image" content="https://phonder.vercel.app/icons.png">
+<link rel="icon" href="icon.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <a class="brand" href="/"><img src="icon.png" alt="" width="36" height="36">Phonder</a>
+  <a href="https://github.com/aman-a-k/phonder">Source code</a>
+</header>
+
+<main>
+  <section class="hero">
+    <h1>Your Android phone, in a window that works like Finder.</h1>
+    <p class="lead">Plug the phone in and its photos, downloads and documents are just there. Drag them out, drop files in, and use the shortcuts you already know.</p>
+    <p class="get">
+      <a class="button" href="https://github.com/aman-a-k/phonder/releases/latest/download/Phonder.dmg">Download for Mac</a>
+      <span>Free. macOS 13 or later, Apple silicon and Intel.</span>
+    </p>
+  </section>
+
+  <figure class="shot wide">
+    <img src="icons.png" width="2200" height="1360" alt="Phonder showing a phone’s camera folder as a grid of photos, with folders and storages in the sidebar">
+  </figure>
+
+  <section class="split">
+    <div>
+      <h2>The same four views</h2>
+      <p>Icons, list, columns and gallery, on ⌘1 to ⌘4. Photos and videos show what’s in them, and the gallery plays a video straight from the phone.</p>
+    </div>
+    <figure class="shot"><img src="columns.png" width="2200" height="1360" loading="lazy" alt="Column view, from the phone’s storage to a photo with its preview"></figure>
+  </section>
+
+  <section class="split flip">
+    <div>
+      <h2>The same habits</h2>
+      <p>Drag between Finder and the phone in both directions, folders included. Replacing a file asks first, and the old one stays until the new one has fully arrived.</p>
+    </div>
+    <dl class="keys">
+      <div><dt><kbd>space</kbd></dt><dd>Quick Look</dd></div>
+      <div><dt><kbd>return</kbd></dt><dd>Rename</dd></div>
+      <div><dt><kbd>⌘</kbd><kbd>C</kbd> <kbd>⌘</kbd><kbd>V</kbd></dt><dd>Copy and paste, also from Finder</dd></div>
+      <div><dt><kbd>⌘</kbd><kbd>S</kbd></dt><dd>Save to your Mac</dd></div>
+      <div><dt><kbd>⇧</kbd><kbd>⌘</kbd><kbd>N</kbd></dt><dd>New folder</dd></div>
+      <div><dt><kbd>⌘</kbd><kbd>F</kbd></dt><dd>Search the phone</dd></div>
+      <div><dt><kbd>⌘</kbd><kbd>T</kbd></dt><dd>New tab</dd></div>
+      <div><dt><kbd>⌘</kbd><kbd>I</kbd></dt><dd>Get Info</dd></div>
+    </dl>
+  </section>
+
+  <section class="start" id="start">
+    <h2>Getting started</h2>
+    <ol>
+      <li><strong>Install it.</strong> Open the download and drag Phonder to Applications.</li>
+      <li><strong>Allow it once.</strong> Phonder isn’t registered with Apple, so macOS blocks it the first time. Open it, then go to System Settings → Privacy &amp; Security and click <em>Open Anyway</em>.</li>
+      <li><strong>Connect the phone.</strong> Use a cable that carries data, unlock the phone, tap the USB notification and choose <em>File transfer</em>.</li>
+    </ol>
+    <p>If the phone is only charging, is locked, or is held by another app, Phonder tells you which it is and what to do.</p>
+  </section>
+
+  <section class="notes">
+    <h2>Good to know</h2>
+    <ul>
+      <li>Nothing leaves your Mac. There is no account, no tracking and no internet connection involved.</li>
+      <li>Phones have no Trash over USB, so deleting is permanent. Phonder asks before it does.</li>
+      <li>Android keeps some folders private, such as other apps’ data in Android/data. No USB app can open those.</li>
+      <li>While Phonder is open it stops the macOS camera helper from claiming your phone, because only one app can use it at a time.</li>
+    </ul>
+  </section>
+</main>
+
+<footer>
+  <p>Open source under the MIT License. USB access by <a href="https://github.com/vdavid/mtp-rs">mtp-rs</a>. Not affiliated with Apple or Google.</p>
+</footer>
+</body>
+</html>
