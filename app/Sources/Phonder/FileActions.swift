@@ -138,6 +138,17 @@ enum FileActions {
         }
     }
 
+    /// Undoes the number that an item got because its name was taken where it was moved.
+    static func restoreNames(_ items: [DraggedItem], _ handles: [UInt64], in folder: Node) async {
+        guard let nodes = try? await PhoneStore.shared.load(folder) else { return }
+        var taken = Set(nodes.map { $0.name.lowercased() })
+        for (item, handle) in zip(items, handles) {
+            guard let node = nodes.first(where: { $0.key.handle == handle }), node.name != item.name,
+                  !taken.contains(item.name.lowercased()) else { continue }
+            if await rename(node, to: item.name) { taken.insert(item.name.lowercased()) }
+        }
+    }
+
     static func confirmDelete(_ nodes: [Node]) -> Bool {
         confirm(nodes.count == 1
             ? "Are you sure you want to delete “\(nodes[0].name)”?"

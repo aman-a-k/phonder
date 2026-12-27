@@ -129,17 +129,20 @@ enum Deleted {
     }
 
     /// Deletes everything in the Deleted folders for good, after asking once.
-    static func empty(_ phone: Phone) async {
+    /// Returns whether anything was deleted.
+    static func empty(_ phone: Phone) async -> Bool {
         let items = await contents(of: phone)
         guard !items.isEmpty else {
-            return Problems.alert("The Deleted folder is already empty.", "There is nothing in it to delete.")
+            Problems.alert("The Deleted folder is already empty.", "There is nothing in it to delete.")
+            return false
         }
         guard FileActions.confirm("Are you sure you want to permanently delete the \(Show.count(items.count, "item")) in the Deleted folder?",
-                                  button: "Empty Deleted") else { return }
+                                  button: "Empty Deleted") else { return false }
         let phoneID = phone.id
         for (_, group) in Dictionary(grouping: items, by: \.key.storage) { await FileActions.delete(group) }
-        guard let phone = PhoneStore.shared.phone(phoneID) else { return }
+        guard let phone = PhoneStore.shared.phone(phoneID) else { return true }
         let left = await contents(of: phone)
         for node in items where !left.contains(where: { $0.key == node.key }) { forget(node) }
+        return true
     }
 }

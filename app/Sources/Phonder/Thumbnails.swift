@@ -66,7 +66,8 @@ final class Thumbnails {
 
     /// The file's icon, for files without a picture. With nothing at all to show, Quick Look would
     /// freeze the app for half a second before it opened.
-    private func iconFile(for node: Node) -> URL? {
+    @discardableResult
+    func iconFile(for node: Node) -> URL? {
         var area = NSRect(x: 0, y: 0, width: 256, height: 256)
         guard let icon = node.icon.cgImage(forProposedRect: &area, context: nil, hints: nil) else { return nil }
         let name = node.type.identifier.filter { $0.isLetter || $0.isNumber || $0 == "." || $0 == "-" }

@@ -376,32 +376,73 @@ final class Browser: NSWindowController, NSWindowDelegate, NSMenuItemValidation,
 
     // Undo
 
-    private let undo = UndoManager()
+    /// Files have their own history, so that ⌘Z never undoes typing and a move together.
+    private let undo: UndoManager = {
+        let manager = UndoManager()
+        // Otherwise commands that finish close together would be undone as one.
+        manager.groupsByEvent = false
+        return manager
+    }()
+    private let textUndo = UndoManager()
 
-    func windowWillReturnUndoManager(_ window: NSWindow) -> UndoManager? { undo }
+    func windowWillReturnUndoManager(_ window: NSWindow) -> UndoManager? {
+        window.firstResponder is NSText ? textUndo : undo
+    }
+
+    /// Adds one step to what ⌘Z takes back.
+    private func canUndo(_ name: String, _ action: @escaping (Browser) -> Void) {
+        // While undoing, the manager groups this by itself and keeps it for Redo.
+        let isNew = !undo.isUndoing && !undo.isRedoing
+        if isNew { undo.beginUndoGrouping() }
+        undo.registerUndo(withTarget: self, handler: action)
+        undo.setActionName(name)
+        if isNew { undo.endUndoGrouping() }
+    }
+
+    /// Items that were moved, and where each one has to go to take that back.
+    private final class Moved {
+        var steps: [(item: DraggedItem, origin: Node.Key)] = []
+        /// Runs until `steps` is known.
+        var work: Task<Void, Never>?
+    }
 
     /// Lets Undo put moved items back where they came from.
-    func canUndoMove(of items: [DraggedItem], now handles: [UInt64], in folder: Node) {
+    func canUndoMove(of items: [DraggedItem], now handles: [UInt64], in folder: Node, as name: String = "Move") {
         // After a partial move it isn't certain which item is which.
         guard !handles.isEmpty, handles.count == items.count, Set(items.map(\.key.phone)) == [folder.key.phone] else { return }
-        undo.registerUndo(withTarget: self) { browser in
-            let origins = Dictionary(grouping: zip(items, handles).map { ($0, $1) }) { $0.0.parent }
-            Task {
-                for (origin, group) in origins {
-                    guard let origin else { continue }
-                    let back = group.map { item, handle in
-                        DraggedItem(key: .init(phone: folder.key.phone, storage: folder.key.storage, handle: handle),
-                                    parent: folder.key, name: item.name, isFolder: item.isFolder)
-                    }
+        let moved = Moved()
+        moved.steps = Self.steps(items, handles, in: folder.key)
+        canTakeBack(moved, name)
+    }
+
+    private static func steps(
+        _ items: [DraggedItem], _ handles: [UInt64], in folder: Node.Key
+    ) -> [(item: DraggedItem, origin: Node.Key)] {
+        zip(items, handles).compactMap { item, handle in
+            guard let origin = item.parent else { return nil }
+            let key = Node.Key(phone: folder.phone, storage: folder.storage, handle: handle)
+            return (DraggedItem(key: key, parent: folder, name: item.name, isFolder: item.isFolder), origin)
+        }
+    }
+
+    private func canTakeBack(_ moved: Moved, _ name: String) {
+        canUndo(name) { browser in
+            // Registered now, not when the move is done, so that it counts as Redo.
+            let reverse = Moved()
+            browser.canTakeBack(reverse, name)
+            reverse.work = Task {
+                await moved.work?.value
+                for (origin, group) in Dictionary(grouping: moved.steps, by: \.origin) {
+                    let items = group.map(\.item)
                     let place = Node(key: origin, name: "its old place", isFolder: true, parent: nil)
-                    let returned = await FileActions.relocate(back, to: place, copy: false)
-                    browser.canUndoMove(of: back, now: returned, in: place)
+                    let handles = await FileActions.relocate(items, to: place, copy: false)
+                    guard handles.count == items.count else { continue }
+                    await FileActions.restoreNames(items, handles, in: place)
+                    reverse.steps += Self.steps(items, handles, in: origin)
                 }
-                browser.undo.setActionName("Move")
                 browser.reloadVisible()
             }
         }
-        undo.setActionName("Move")
     }
 
     // Commands
@@ -421,11 +462,12 @@ final class Browser: NSWindowController, NSWindowDelegate, NSMenuItemValidation,
     }
 
     func rename(_ node: Node, to name: String) {
+        let old = node.name
+        let isNew = !undo.isUndoing && !undo.isRedoing
+        if !isNew { canUndo("Rename") { $0.rename(node, to: old) } }
         Task {
-            let old = node.name
-            if await FileActions.rename(node, to: name) {
-                undo.registerUndo(withTarget: self) { $0.rename(node, to: old) }
-                undo.setActionName("Rename")
+            if await FileActions.rename(node, to: name), isNew {
+                canUndo("Rename") { $0.rename(node, to: old) }
             }
             if let parent = node.parent { _ = try? await PhoneStore.shared.load(parent) }
             refreshView()
@@ -569,7 +611,7 @@ final class Browser: NSWindowController, NSWindowDelegate, NSMenuItemValidation,
             let root = nodes[0].trail[0]
             if nodes.allSatisfy({ $0.key.storage == root.key.storage }),
                let folder = root.children?.first(where: Deleted.isFolder) {
-                canUndoMove(of: nodes.map(DraggedItem.init), now: handles, in: folder)
+                canUndoMove(of: nodes.map(DraggedItem.init), now: handles, in: folder, as: "Move to Deleted")
             }
         }
     }
@@ -585,7 +627,8 @@ final class Browser: NSWindowController, NSWindowDelegate, NSMenuItemValidation,
     @objc func emptyDeleted(_ sender: Any?) {
         guard let phone = phone ?? PhoneStore.shared.phones.first else { return }
         Task {
-            await Deleted.empty(phone)
+            // Steps that would bring back what is now gone can't work any more.
+            if await Deleted.empty(phone) { undo.removeAllActions() }
             reloadVisible()
         }
     }

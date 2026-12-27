@@ -163,7 +163,7 @@ final class SelfTest {
         browser.setMode(.icons)
         browser.go(to: documents)
         await pause(1)
-        let items = browser.shownItems.filter { ["Bin me.txt", "Bin", "Again.txt"].contains($0.name) }
+        let items = ["Bin", "Again.txt", "Bin me.txt"].compactMap { name in browser.shownItems.first { $0.name == name } }
         check("lists the files to delete", items.count == 3)
         // Quick presses, before the Deleted folder exists.
         let backspace = String(UnicodeScalar(NSBackspaceCharacter)!)
@@ -182,30 +182,42 @@ final class SelfTest {
         await pause(1)
         await press("z")
         await wait("⌘Z brings the last one back") { self.onPhone("Documents/\(items[2].name)") }
+        await pause(1)
+        check("⌘Z leaves the others in Deleted", onPhone("Deleted/\(items[0].name)") && onPhone("Deleted/\(items[1].name)"))
+        await press("z")
+        await wait("⌘Z again brings back the one before") { self.onPhone("Documents/\(items[1].name)") }
+        await pause(1)
+        check("⌘Z still leaves the first in Deleted", onPhone("Deleted/\(items[0].name)"))
+        await press("z", [.command, .shift])
+        await wait("⇧⌘Z deletes it again") { self.onPhone("Deleted/\(items[1].name)") }
+        await pause(1)
 
         // The same name again gets a number, and goes back under its own name.
-        try? Data("two".utf8).write(to: top.appendingPathComponent("Bin me.txt"))
+        let twin = items[1].name
+        try? Data("two".utf8).write(to: top.appendingPathComponent(twin))
         await pause(1.5)
         _ = await node("Documents")
-        if let second = documents.children?.first(where: { $0.name == "Bin me.txt" }) { _ = await Deleted.add([second]) }
-        check("keeps both when the name is taken", onPhone("Deleted/Bin me.txt") && onPhone("Deleted/Bin me 2.txt"))
+        if let second = documents.children?.first(where: { $0.name == twin }) { _ = await Deleted.add([second]) }
         guard let bin = await node("Deleted") else { return check("finds Deleted", false) }
+        check("keeps both when the name is taken", bin.children?.count == 3 && !onPhone("Documents/\(twin)"))
         browser.go(to: bin)
         await pause(0.8)
         await photograph("11-deleted")
-        if let second = bin.children?.first(where: { $0.name == "Bin me 2.txt" }) {
+        if let second = bin.children?.first(where: { $0.name.contains(" 2") }) {
             browser.fileView?.select([second.key])
             browser.putBack(nil)
             await wait("puts it back under its own name") {
-                (try? String(contentsOf: top.appendingPathComponent("Bin me.txt"), encoding: .utf8)) == "two"
+                (try? String(contentsOf: top.appendingPathComponent(twin), encoding: .utf8)) == "two"
             }
+        } else {
+            check("numbers the second one", false)
         }
         await pause(1)
         await press(backspace, [.command, .shift])
         await wait("⇧⌘⌫ empties Deleted") {
             (try? FileManager.default.contentsOfDirectory(atPath: self.phone.appendingPathComponent("Deleted").path))?.isEmpty == true
         }
-        check("emptying leaves other files alone", onPhone("Documents/Bin me.txt") && onPhone("Documents/\(items[2].name)"))
+        check("emptying leaves other files alone", onPhone("Documents/\(twin)") && onPhone("Documents/\(items[2].name)"))
     }
 
     private func copying() async {

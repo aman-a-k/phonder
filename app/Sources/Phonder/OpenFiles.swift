@@ -225,7 +225,9 @@ final class QuickLook: NSObject, QLPreviewPanelDataSource, QLPreviewPanelDelegat
         guard nodes.count == 1, LocalCopies.isSmall(nodes[0]) else { return }
         fetching = Task {
             try? await Task.sleep(nanoseconds: 120_000_000)
-            if !Task.isCancelled { _ = await LocalCopies.shared.prepare(nodes[0]) }
+            guard !Task.isCancelled else { return }
+            if Thumbnails.shared.cached(nodes[0]) == nil { Thumbnails.shared.iconFile(for: nodes[0]) }
+            _ = await LocalCopies.shared.prepare(nodes[0])
         }
     }
 
