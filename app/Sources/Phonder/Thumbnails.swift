@@ -46,7 +46,7 @@ final class Thumbnails {
     /// A picture file to look at until the real one arrives. It is as large as the real one would be
     /// on screen, so that the Quick Look panel doesn't change size when they swap.
     func standIn(for node: Node) -> URL? {
-        guard let small = cached(node)?.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
+        guard let small = cached(node)?.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return iconFile(for: node) }
         let real = max(node.pixels.width, node.pixels.height)
         let longest = min(2400, real > 0 ? real : 2400)
         let scale = max(1, longest / CGFloat(max(small.width, small.height)))
@@ -62,6 +62,19 @@ final class Thumbnails {
         try? FileManager.default.removeItem(at: file)
         Self.write(large, to: file)
         return FileManager.default.fileExists(atPath: file.path) ? file : nil
+    }
+
+    /// The file's icon, for files without a picture. With nothing at all to show, Quick Look would
+    /// freeze the app for half a second before it opened.
+    private func iconFile(for node: Node) -> URL? {
+        var area = NSRect(x: 0, y: 0, width: 256, height: 256)
+        guard let icon = node.icon.cgImage(forProposedRect: &area, context: nil, hints: nil) else { return nil }
+        let name = node.type.identifier.filter { $0.isLetter || $0.isNumber || $0 == "." || $0 == "-" }
+        let file = folder.appendingPathComponent("icon-\(name).png")
+        if FileManager.default.fileExists(atPath: file.path) { return file }
+        guard let out = CGImageDestinationCreateWithURL(file as CFURL, UTType.png.identifier as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(out, icon, nil)
+        return CGImageDestinationFinalize(out) ? file : nil
     }
 
     /// Asks for a picture. Call the returned closure when it is no longer needed, for example

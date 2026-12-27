@@ -275,6 +275,22 @@ final class SelfTest {
             await type(49)
             await wait("space closes the video") { !QuickLook.shared.isOpen }
         }
+        // Files without a picture must open at once too.
+        if let documents = await node("Documents"),
+           let file = documents.children?.first(where: { !$0.isFolder && !$0.isImage && !$0.isVideo }) {
+            browser.go(to: documents)
+            await pause(0.6)
+            browser.fileView?.select([file.key])
+            await pause(0.5)
+            try? FileManager.default.removeItem(at: LocalCopies.shared.location(of: file).deletingLastPathComponent())
+            let took = await type(49)
+            check("a document opens at once (\(Int(took * 1000)) ms)", QuickLook.shared.isOpen && took < 0.3)
+            await wait("space previews a document") { self.previewed == file.name }
+            await type(49)
+            await wait("space closes the document") { !QuickLook.shared.isOpen }
+            browser.go(to: camera)
+            await pause(0.6)
+        }
         try? FileManager.default.removeItem(at: LocalCopies.shared.location(of: photos[0]).deletingLastPathComponent())
         browser.fileView?.select([photos[0].key])
         await wait("gets a selected photo ready") { LocalCopies.shared.existing(photos[0]) != nil }
