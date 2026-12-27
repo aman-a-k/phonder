@@ -213,12 +213,19 @@ final class SelfTest {
         QuickLook.shared.toggle([], in: browser)
     }
 
+    /// AppKit looks at the physical key as well as the character.
+    private static let keyCodes: [String: UInt16] = [
+        "a": 0, "h": 4, "z": 6, "c": 8, "v": 9, "1": 18, "2": 19, "3": 20, "4": 21, "]": 30, "o": 31, "[": 33, "p": 35,
+        "l": 37, String(UnicodeScalar(NSDownArrowFunctionKey)!): 125, String(UnicodeScalar(NSUpArrowFunctionKey)!): 126,
+    ]
+
     /// Presses a shortcut through the menu bar.
     private func press(_ key: String, _ modifiers: NSEvent.ModifierFlags = .command) async {
         let event = NSEvent.keyEvent(
             with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: ProcessInfo.processInfo.systemUptime,
             windowNumber: browser.window?.windowNumber ?? 0, context: nil, characters: key,
-            charactersIgnoringModifiers: modifiers.contains(.shift) ? key.uppercased() : key, isARepeat: false, keyCode: 0)
+            charactersIgnoringModifiers: modifiers.contains(.shift) ? key.uppercased() : key, isARepeat: false,
+            keyCode: Self.keyCodes[key] ?? 0)
         let used = event.map { NSApp.mainMenu?.performKeyEquivalent(with: $0) ?? false } ?? false
         if !used { check("shortcut \(modifiers.rawValue >> 17) \(key.debugDescription) is enabled", false) }
         await pause(0.7)
@@ -290,7 +297,9 @@ final class SelfTest {
         func visit(_ menu: NSMenu) {
             for item in menu.items {
                 if let sub = item.submenu, sub !== NSApp.servicesMenu, sub !== NSApp.windowsMenu { visit(sub) }
-                guard !item.keyEquivalent.isEmpty else { continue }
+                // macOS adds a few items of its own to the Edit menu.
+                let isOurs = !["orderFrontCharacterPalette:", "startDictation:"].contains(item.action?.description ?? "")
+                guard isOurs, !item.keyEquivalent.isEmpty else { continue }
                 let id = "\(item.keyEquivalentModifierMask.rawValue)-\(item.keyEquivalent)"
                 if !seen.insert(id).inserted { check("“\(item.title)” has its own shortcut", false) }
             }
