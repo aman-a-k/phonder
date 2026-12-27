@@ -1,0 +1,204 @@
+Timestamp               Ty Process[PID:TID]
+2026-12-27 15:22:25.452 I  Phonder[8321:6f78] [com.apple.quicklook:Preview Loading] start loading item <private>
+2026-12-27 15:22:25.452 I  Phonder[8321:6f78] [com.apple.quicklook:Preview Loading] created <private> (customView: (null))
+2026-12-27 15:22:25.452 I  Phonder[8321:6f78] [com.apple.quicklook:Preview Loading] start loading <private> with forced displayBundleID (null)
+2026-12-27 15:22:25.477 I  Phonder[8321:6f91] [com.apple.quicklook:Preview Loading] got displayBundleID com.apple.qldisplay.Image for <private>
+2026-12-27 15:22:25.483 I  Phonder[8321:6f78] [com.apple.quicklook:Preview Loading] document <private> got display bundle <private>
+2026-12-27 15:22:25.819 I  Phonder[8321:6f91] [com.apple.quicklook:Generator] Launch Services Database change notification (com.apple.LaunchServices.DatabaseChange). Resetting Generator caches.
+2026-12-27 15:22:26.018 I  Phonder[8321:6f78] [com.apple.quicklook:General] DID LOAD <private>
+2026-12-27 15:22:26.020 I  Phonder[8321:6f78] [com.apple.quicklook:Preview Loading] document <private> did load
+2026-12-27 15:22:26.020 I  Phonder[8321:6f78] [com.apple.quicklook:Preview Loading] setting displayable from (null) to <private>
+2026-12-27 15:22:31.711 I  Phonder[8321:7152] [com.apple.quicklook:cloudthumbnails] Calling request completionBlock for <private> <private>
+2026-12-27 15:22:31.711 I  Phonder[8321:7152] [com.apple.quicklook:cloudthumbnails] Thumbnail generation duration of 0.273 for <private>. Most representative thumbnail generated: (null)
+2026-12-27 15:22:32.147 I  Phonder[8321:714f] [com.apple.quicklook:Generator] Launch Services Database change notification (com.apple.LaunchServices.DatabaseChange). Resetting Generator caches.
+2026-12-27 15:22:33.937 I  Phonder[8321:715f] [com.apple.quicklook:cloudthumbnails] Calling request completionBlock for <private> <private>
+2026-12-27 15:22:33.937 I  Phonder[8321:715f] [com.apple.quicklook:cloudthumbnails] Thumbnail generation duration of 0.325 for <private>. Most representative thumbnail generated: (null)
+2026-12-27 15:22:33.975 I  Phonder[8321:715f] [com.apple.quicklook:cloudthumbnails] Calling request completionBlock for <private> <private>
+2026-12-27 15:22:33.975 I  Phonder[8321:715f] [com.apple.quicklook:cloudthumbnails] Thumbnail generation duration of 0.029 for <private>. Most representative thumbnail generated: (null)
+2026-12-27 15:22:34.316 I  Phonder[8321:7148] [com.apple.quicklook:cloudthumbnails] Received thumbnail for <private>: data of length 1048576, bitmap format <private>, error (null), image <private>
+2026-12-27 15:22:34.316 I  Phonder[8321:7166] [com.apple.quicklook:cloudthumbnails] Calling request completionBlock for <private> without error.
+2026-12-27 15:22:34.316 I  Phonder[8321:7166] [com.apple.quicklook:cloudthumbnails] Thumbnail generation duration of 0.338 for <private>. Most representative thumbnail generated: <private>
+2026-12-27 15:22:59.567 I  Phonder[8321:7b9d] [com.apple.quicklook:cloudthumbnails] Received thumbnail for <private>: data of length 1048576, bitmap format <private>, error (null), image <private>
+2026-12-27 15:22:59.567 I  Phonder[8321:7b9d] [com.apple.quicklook:cloudthumbnails] Calling request completionBlock for <private> without error.
+2026-12-27 15:22:59.567 I  Phonder[8321:7b9d] [com.apple.quicklook:cloudthumbnails] Thumbnail generation duration of 0.050 for <private>. Most representative thumbnail generated: <private>
+2026-12-27 15:23:01.400 I  Phonder[8321:6f78] [com.apple.quicklook:Preview Loading] setting displayable from (null) to <private>
+2026-12-27 15:23:01.429 I  Phonder[8321:6f78] [com.apple.quicklook:Preview Loading] start loading item <private>
+2026-12-27 15:23:01.429 I  Phonder[8321:6f78] [com.apple.quicklook:Preview Loading] created <private> (customView: (null))
+2026-12-27 15:23:01.429 I  Phonder[8321:6f78] [com.apple.quicklook:Preview Loading] start loading <private> with forced displayBundleID (null)
+2026-12-27 15:23:01.432 I  Phonder[8321:7163] [com.apple.quicklook:Preview Loading] got displayBundleID com.apple.qldisplay.Image for <private>
+2026-12-27 15:23:01.434 I  Phonder[8321:6f78] [com.apple.quicklook:Preview Loading] document <private> got display bundle <private>
+2026-12-27 15:23:01.434 I  Phonder[8321:6f78] [com.apple.quicklook:Panel] previewView:<private> gotDisplayBundle:<private> forPreviewItem:<private>
+2026-12-27 15:23:01.502 I  Phonder[8321:6f78] [com.apple.quicklook:General] DID LOAD <private>
+2026-12-27 15:23:01.502 I  Phonder[8321:6f78] [com.apple.quicklook:Preview Loading] document <private> did load
+2026-12-27 15:23:01.502 I  Phonder[8321:6f78] [com.apple.quicklook:Preview Loading] setting displayable from <private> to <private>
+2026-12-27 15:23:01.523 I  Phonder[8321:6f78] [com.apple.quicklook:Panel] previewView:<private> didShowPreviewItem:<private>
+2026-12-27 15:23:01.635 I  Phonder[8321:6f78] [com.apple.quicklook:Preview Loading] start loading <private> with forced displayBundleID (null)
+2026-12-27 15:23:01.640 I  Phonder[8321:7b9b] [com.apple.quicklook:Preview Loading] got displayBundleID com.apple.qldisplay.Image for <private>
+2026-12-27 15:23:01.640 I  Phonder[8321:6f78] [com.apple.quicklook:Preview Loading] document <private> got display bundle <private>
+2026-12-27 15:23:01.640 I  Phonder[8321:6f78] [com.apple.quicklook:Panel] previewView:<private> gotDisplayBundle:<private> forPreviewItem:<private>
+2026-12-27 15:23:01.951 I  Phonder[8321:6f78] [com.apple.quicklook:Preview Loading] setting displayable from <private> to <private>
+2026-12-27 15:23:02.144 I  Phonder[8321:6f78] [com.apple.quicklook:Preview Loading] timed out loading document: <private>
+2026-12-27 15:23:02.220 I  Phonder[8321:6f78] [com.apple.quicklook:General] DID LOAD <private>
+2026-12-27 15:23:02.220 I  Phonder[8321:6f78] [com.apple.quicklook:Preview Loading] setting displayable from <private> to <private>
+2026-12-27 15:23:02.225 I  Phonder[8321:6f78] [com.apple.quicklook:Panel] previewView:<private> didShowPreviewItem:<private>
+2026-12-27 15:23:02.466 I  Phonder[8321:6f78] [com.apple.quicklook:Preview Loading] start loading item (null)
+2026-12-27 15:23:02.466 I  Phonder[8321:6f78] [com.apple.quicklook:Preview Loading] setting displayable from <private> to <private>
+2026-12-27 15:23:03.062 I  Phonder[8321:6f78] [com.apple.quicklook:Preview Loading] start loading item <private>
+2026-12-27 15:23:03.062 I  Phonder[8321:6f78] [com.apple.quicklook:Preview Loading] created <private> (customView: (null))
+2026-12-27 15:23:03.062 I  Phonder[8321:6f78] [com.apple.quicklook:Preview Loading] start loading <private> with forced displayBundleID (null)
+2026-12-27 15:23:03.064 I  Phonder[8321:7b9d] [com.apple.quicklook:Preview Loading] got displayBundleID com.apple.qldisplay.Image for <private>
+2026-12-27 15:23:03.065 I  Phonder[8321:6f78] [com.apple.quicklook:Preview Loading] document <private> got display bundle <private>
+2026-12-27 15:23:03.065 I  Phonder[8321:6f78] [com.apple.quicklook:Panel] previewView:<private> gotDisplayBundle:<private> forPreviewItem:<private>
+2026-12-27 15:23:03.090 I  Phonder[8321:6f78] [com.apple.quicklook:General] DID LOAD <private>
+2026-12-27 15:23:03.091 I  Phonder[8321:6f78] [com.apple.quicklook:Preview Loading] document <private> did load
+2026-12-27 15:23:03.091 I  Phonder[8321:6f78] [com.apple.quicklook:Preview Loading] setting displayable from <private> to <private>
+2026-12-27 15:23:03.099 I  Phonder[8321:6f78] [com.apple.quicklook:Panel] previewView:<private> didShowPreviewItem:<private>
+2026-12-27 15:23:03.155 I  Phonder[8321:6f78] [com.apple.quicklook:Preview Loading] start loading <private> with forced displayBundleID (null)
+2026-12-27 15:23:03.157 I  Phonder[8321:7b99] [com.apple.quicklook:Preview Loading] got displayBundleID com.apple.qldisplay.Image for <private>
+2026-12-27 15:23:03.157 I  Phonder[8321:6f78] [com.apple.quicklook:Preview Loading] document <private> got display bundle <private>
+2026-12-27 15:23:03.158 I  Phonder[8321:6f78] [com.apple.quicklook:Panel] previewView:<private> gotDisplayBundle:<private> forPreviewItem:<private>
+2026-12-27 15:23:03.233 I  Phonder[8321:6f78] [com.apple.quicklook:General] DID LOAD <private>
+2026-12-27 15:23:03.234 I  Phonder[8321:6f78] [com.apple.quicklook:Preview Loading] setting displayable from <private> to <private>
+2026-12-27 15:23:03.245 I  Phonder[8321:6f78] [com.apple.quicklook:Panel] previewView:<private> didShowPreviewItem:<private>
+2026-12-27 15:23:03.247 E  Phonder[8321:6f78] [com.apple.quicklook:General] QLUIServiceBaseDisplayBundle failed to connect to ui service view controller #Remote
+2026-12-27 15:23:03.945 I  Phonder[8321:6f78] [com.apple.quicklook:Preview Loading] start loading item (null)
+2026-12-27 15:23:03.945 I  Phonder[8321:6f78] [com.apple.quicklook:Preview Loading] setting displayable from <private> to <private>
+2026-12-27 15:23:04.390 I  Phonder[8321:6f78] [com.apple.quicklook:Preview Loading] start loading item <private>
+2026-12-27 15:23:04.390 I  Phonder[8321:6f78] [com.apple.quicklook:Preview Loading] created <private> (customView: (null))
+2026-12-27 15:23:04.390 I  Phonder[8321:6f78] [com.apple.quicklook:Preview Loading] start loading <private> with forced displayBundleID (null)
+2026-12-27 15:23:04.393 I  Phonder[8321:7b9d] [com.apple.quicklook:Preview Loading] got displayBundleID com.apple.qldisplay.Image for <private>
+2026-12-27 15:23:04.393 I  Phonder[8321:6f78] [com.apple.quicklook:Preview Loading] document <private> got display bundle <private>
+2026-12-27 15:23:04.393 I  Phonder[8321:6f78] [com.apple.quicklook:Panel] previewView:<private> gotDisplayBundle:<private> forPreviewItem:<private>
+2026-12-27 15:23:04.437 I  Phonder[8321:6f78] [com.apple.quicklook:General] DID LOAD <private>
+2026-12-27 15:23:04.438 I  Phonder[8321:6f78] [com.apple.quicklook:Preview Loading] document <private> did load
+2026-12-27 15:23:04.439 I  Phonder[8321:6f78] [com.apple.quicklook:Preview Loading] setting displayable from <private> to <private>
+2026-12-27 15:23:04.459 I  Phonder[8321:6f78] [com.apple.quicklook:Panel] previewView:<private> didShowPreviewItem:<private>
+2026-12-27 15:23:04.560 I  Phonder[8321:6f78] [com.apple.quicklook:Preview Loading] start loading <private> with forced displayBundleID (null)
+2026-12-27 15:23:04.563 I  Phonder[8321:7b99] [com.apple.quicklook:Preview Loading] got displayBundleID com.apple.qldisplay.Image for <private>
+2026-12-27 15:23:04.564 I  Phonder[8321:6f78] [com.apple.quicklook:Preview Loading] document <private> got display bundle <private>
+2026-12-27 15:23:04.564 I  Phonder[8321:6f78] [com.apple.quicklook:Panel] previewView:<private> gotDisplayBundle:<private> forPreviewItem:<private>
+2026-12-27 15:23:04.647 I  Phonder[8321:6f78] [com.apple.quicklook:General] DID LOAD <private>
+2026-12-27 15:23:04.648 I  Phonder[8321:6f78] [com.apple.quicklook:Preview Loading] setting displayable from <private> to <private>
+2026-12-27 15:23:04.683 I  Phonder[8321:6f78] [com.apple.quicklook:Panel] previewView:<private> didShowPreviewItem:<private>
+2026-12-27 15:23:05.307 I  Phonder[8321:6f78] [com.apple.quicklook:Preview Loading] start loading item (null)
+2026-12-27 15:23:05.307 I  Phonder[8321:6f78] [com.apple.quicklook:Preview Loading] setting displayable from <private> to <private>
+2026-12-27 15:23:05.966 I  Phonder[8321:6f78] [com.apple.quicklook:Preview Loading] start loading item <private>
+2026-12-27 15:23:05.966 I  Phonder[8321:6f78] [com.apple.quicklook:Preview Loading] created <private> (customView: (null))
+2026-12-27 15:23:05.966 I  Phonder[8321:6f78] [com.apple.quicklook:Preview Loading] start loading <private> with forced displayBundleID (null)
+2026-12-27 15:23:05.971 I  Phonder[8321:7163] [com.apple.quicklook:Preview Loading] got displayBundleID com.apple.qldisplay.Image for <private>
+2026-12-27 15:23:05.971 I  Phonder[8321:6f78] [com.apple.quicklook:Preview Loading] document <private> got display bundle <private>
+2026-12-27 15:23:05.971 I  Phonder[8321:6f78] [com.apple.quicklook:Panel] previewView:<private> gotDisplayBundle:<private> forPreviewItem:<private>
+2026-12-27 15:23:06.009 I  Phonder[8321:6f78] [com.apple.quicklook:General] DID LOAD <private>
+2026-12-27 15:23:06.010 I  Phonder[8321:6f78] [com.apple.quicklook:Preview Loading] document <private> did load
+2026-12-27 15:23:06.010 I  Phonder[8321:6f78] [com.apple.quicklook:Preview Loading] setting displayable from <private> to <private>
+2026-12-27 15:23:06.022 I  Phonder[8321:6f78] [com.apple.quicklook:Panel] previewView:<private> didShowPreviewItem:<private>
+2026-12-27 15:23:06.088 I  Phonder[8321:6f78] [com.apple.quicklook:Preview Loading] start loading <private> with forced displayBundleID (null)
+2026-12-27 15:23:06.095 I  Phonder[8321:7b9b] [com.apple.quicklook:Preview Loading] got displayBundleID com.apple.qldisplay.Image for <private>
+2026-12-27 15:23:06.100 I  Phonder[8321:6f78] [com.apple.quicklook:Preview Loading] document <private> got display bundle <private>
+2026-12-27 15:23:06.100 I  Phonder[8321:6f78] [com.apple.quicklook:Panel] previewView:<private> gotDisplayBundle:<private> forPreviewItem:<private>
+2026-12-27 15:23:06.193 I  Phonder[8321:6f78] [com.apple.quicklook:General] DID LOAD <private>
+2026-12-27 15:23:06.194 I  Phonder[8321:6f78] [com.apple.quicklook:Preview Loading] setting displayable from <private> to <private>
+2026-12-27 15:23:06.218 I  Phonder[8321:6f78] [com.apple.quicklook:Panel] previewView:<private> didShowPreviewItem:<private>
+2026-12-27 15:23:07.960 I  Phonder[8321:6f78] [com.apple.quicklook:Preview Loading] start loading item <private>
+2026-12-27 15:23:07.960 I  Phonder[8321:6f78] [com.apple.quicklook:Preview Loading] created <private> (customView: (null))
+2026-12-27 15:23:07.960 I  Phonder[8321:6f78] [com.apple.quicklook:Preview Loading] start loading <private> with forced displayBundleID (null)
+2026-12-27 15:23:07.965 I  Phonder[8321:7b99] [com.apple.quicklook:Preview Loading] got displayBundleID com.apple.qldisplay.Image for <private>
+2026-12-27 15:23:08.075 I  Phonder[8321:6f78] [com.apple.quicklook:Preview Loading] start loading item <private>
+2026-12-27 15:23:08.075 I  Phonder[8321:6f78] [com.apple.quicklook:Preview Loading] created <private> (customView: (null))
+2026-12-27 15:23:08.075 I  Phonder[8321:6f78] [com.apple.quicklook:Preview Loading] start loading <private> with forced displayBundleID (null)
+2026-12-27 15:23:08.089 I  Phonder[8321:7b9d] [com.apple.quicklook:Preview Loading] got displayBundleID com.apple.qldisplay.Image for <private>
+2026-12-27 15:23:08.109 I  Phonder[8321:6f78] [com.apple.quicklook:Preview Loading] document <private> got display bundle <private>
+2026-12-27 15:23:08.109 I  Phonder[8321:6f78] [com.apple.quicklook:Preview Loading] document <private> got display bundle <private>
+2026-12-27 15:23:08.109 I  Phonder[8321:6f78] [com.apple.quicklook:Panel] previewView:<private> gotDisplayBundle:<private> forPreviewItem:<private>
+2026-12-27 15:23:08.330 I  Phonder[8321:6f78] [com.apple.quicklook:General] DID LOAD <private>
+2026-12-27 15:23:08.330 I  Phonder[8321:6f78] [com.apple.quicklook:Preview Loading] document <private> did load
+2026-12-27 15:23:08.401 I  Phonder[8321:6f78] [com.apple.quicklook:General] DID LOAD <private>
+2026-12-27 15:23:08.401 I  Phonder[8321:6f78] [com.apple.quicklook:Preview Loading] document <private> did load
+2026-12-27 15:23:08.401 I  Phonder[8321:6f78] [com.apple.quicklook:Preview Loading] setting displayable from <private> to <private>
+2026-12-27 15:23:08.446 I  Phonder[8321:6f78] [com.apple.quicklook:Panel] previewView:<private> didShowPreviewItem:<private>
+2026-12-27 15:23:08.947 I  Phonder[8321:6f78] [com.apple.quicklook:Preview Loading] start loading item <private>
+2026-12-27 15:23:08.948 I  Phonder[8321:6f78] [com.apple.quicklook:Preview Loading] created <private> (customView: (null))
+2026-12-27 15:23:08.948 I  Phonder[8321:6f78] [com.apple.quicklook:Preview Loading] start loading <private> with forced displayBundleID (null)
+2026-12-27 15:23:08.954 I  Phonder[8321:7163] [com.apple.quicklook:Preview Loading] got displayBundleID com.apple.qldisplay.Image for <private>
+2026-12-27 15:23:08.955 I  Phonder[8321:6f78] [com.apple.quicklook:Preview Loading] document <private> got display bundle <private>
+2026-12-27 15:23:08.955 I  Phonder[8321:6f78] [com.apple.quicklook:Panel] previewView:<private> gotDisplayBundle:<private> forPreviewItem:<private>
+2026-12-27 15:23:09.190 I  Phonder[8321:6f78] [com.apple.quicklook:General] DID LOAD <private>
+2026-12-27 15:23:09.190 I  Phonder[8321:6f78] [com.apple.quicklook:Preview Loading] document <private> did load
+2026-12-27 15:23:09.191 I  Phonder[8321:6f78] [com.apple.quicklook:Preview Loading] setting displayable from <private> to <private>
+2026-12-27 15:23:09.209 I  Phonder[8321:6f78] [com.apple.quicklook:Panel] previewView:<private> didShowPreviewItem:<private>
+2026-12-27 15:23:09.281 I  Phonder[8321:6f78] [com.apple.quicklook:Preview Loading] start loading <private> with forced displayBundleID (null)
+2026-12-27 15:23:09.284 I  Phonder[8321:7b99] [com.apple.quicklook:Preview Loading] got displayBundleID com.apple.qldisplay.Movie for <private>
+2026-12-27 15:23:09.285 I  Phonder[8321:6f78] [com.apple.quicklook:Preview Loading] document <private> got display bundle <private>
+2026-12-27 15:23:09.285 I  Phonder[8321:6f78] [com.apple.quicklook:Panel] previewView:<private> gotDisplayBundle:<private> forPreviewItem:<private>
+2026-12-27 15:23:09.528 I  Phonder[8321:6f78] [com.apple.quicklook:Preview Loading] setting displayable from <private> to <private>
+2026-12-27 15:23:09.845 I  Phonder[8321:6f78] [com.apple.quicklook:Preview Loading] timed out loading document: <private>
+2026-12-27 15:23:09.955 I  Phonder[8321:6f78] [com.apple.quicklook:General] DID LOAD <private>
+2026-12-27 15:23:09.955 I  Phonder[8321:6f78] [com.apple.quicklook:Preview Loading] setting displayable from <private> to <private>
+2026-12-27 15:23:09.964 I  Phonder[8321:6f78] [com.apple.quicklook:Panel] previewView:<private> didShowPreviewItem:<private>
+2026-12-27 15:23:10.068 I  Phonder[8321:6f78] [com.apple.quicklook:Preview Loading] start loading item (null)
+2026-12-27 15:23:10.068 I  Phonder[8321:6f78] [com.apple.quicklook:Preview Loading] setting displayable from <private> to <private>
+2026-12-27 15:23:11.045 I  Phonder[8321:6f78] [com.apple.quicklook:Preview Loading] start loading item <private>
+2026-12-27 15:23:11.045 I  Phonder[8321:6f78] [com.apple.quicklook:Preview Loading] created <private> (customView: (null))
+2026-12-27 15:23:11.045 I  Phonder[8321:6f78] [com.apple.quicklook:Preview Loading] start loading <private> with forced displayBundleID (null)
+2026-12-27 15:23:11.050 I  Phonder[8321:7163] [com.apple.quicklook:Preview Loading] got displayBundleID com.apple.qldisplay.Image for <private>
+2026-12-27 15:23:11.050 I  Phonder[8321:6f78] [com.apple.quicklook:Preview Loading] document <private> got display bundle <private>
+2026-12-27 15:23:11.050 I  Phonder[8321:6f78] [com.apple.quicklook:Panel] previewView:<private> gotDisplayBundle:<private> forPreviewItem:<private>
+2026-12-27 15:23:11.097 I  Phonder[8321:6f78] [com.apple.quicklook:General] DID LOAD <private>
+2026-12-27 15:23:11.097 I  Phonder[8321:6f78] [com.apple.quicklook:Preview Loading] document <private> did load
+2026-12-27 15:23:11.097 I  Phonder[8321:6f78] [com.apple.quicklook:Preview Loading] setting displayable from <private> to <private>
+2026-12-27 15:23:11.124 I  Phonder[8321:6f78] [com.apple.quicklook:Panel] previewView:<private> didShowPreviewItem:<private>
+2026-12-27 15:23:11.198 I  Phonder[8321:6f78] [com.apple.quicklook:Preview Loading] start loading <private> with forced displayBundleID (null)
+2026-12-27 15:23:11.200 I  Phonder[8321:7163] [com.apple.quicklook:Preview Loading] got displayBundleID com.apple.qldisplay.Text for <private>
+2026-12-27 15:23:11.214 I  Phonder[8321:6f78] [com.apple.quicklook:Preview Loading] document <private> got display bundle <private>
+2026-12-27 15:23:11.214 I  Phonder[8321:6f78] [com.apple.quicklook:Panel] previewView:<private> gotDisplayBundle:<private> forPreviewItem:<private>
+2026-12-27 15:23:11.216 I  Phonder[8321:7163] [com.apple.quicklook:General] presentedItemURL: <private>
+2026-12-27 15:23:11.216 I  Phonder[8321:7163] [com.apple.quicklook:General] presentedItemOperationQueue: <private>
+2026-12-27 15:23:11.221 I  Phonder[8321:80fc] [com.apple.quicklook:default] Getting <private> for 'Text Loading Options' from UTI '<private>' #UTI
+2026-12-27 15:23:11.232 I  Phonder[8321:6f78] [com.apple.quicklook:General] DID LOAD <private>
+2026-12-27 15:23:11.239 I  Phonder[8321:6f78] [com.apple.quicklook:Preview Loading] setting displayable from <private> to <private>
+2026-12-27 15:23:11.286 I  Phonder[8321:6f78] [com.apple.quicklook:Panel] previewView:<private> didShowPreviewItem:<private>
+2026-12-27 15:23:11.973 I  Phonder[8321:6f78] [com.apple.quicklook:Preview Loading] start loading item (null)
+2026-12-27 15:23:11.973 I  Phonder[8321:6f78] [com.apple.quicklook:Preview Loading] setting displayable from <private> to <private>
+2026-12-27 15:23:14.049 I  Phonder[8321:7b99] [com.apple.quicklook:cloudthumbnails] Received thumbnail for <private>: data of length 1048576, bitmap format <private>, error (null), image <private>
+2026-12-27 15:23:14.049 I  Phonder[8321:7b99] [com.apple.quicklook:cloudthumbnails] Calling request completionBlock for <private> without error.
+2026-12-27 15:23:14.049 I  Phonder[8321:7b99] [com.apple.quicklook:cloudthumbnails] Thumbnail generation duration of 0.072 for <private>. Most representative thumbnail generated: <private>
+2026-12-27 15:23:14.088 I  Phonder[8321:7b99] [com.apple.quicklook:cloudthumbnails] Received thumbnail for <private>: data of length 1048576, bitmap format <private>, error (null), image <private>
+2026-12-27 15:23:14.089 I  Phonder[8321:7b99] [com.apple.quicklook:cloudthumbnails] Calling request completionBlock for <private> without error.
+2026-12-27 15:23:14.089 I  Phonder[8321:7b99] [com.apple.quicklook:cloudthumbnails] Thumbnail generation duration of 0.031 for <private>. Most representative thumbnail generated: <private>
+2026-12-27 15:23:25.860 I  Phonder[8321:7b9d] [com.apple.quicklook:cloudthumbnails] Received thumbnail for <private>: data of length 1048576, bitmap format <private>, error (null), image <private>
+2026-12-27 15:23:25.861 I  Phonder[8321:7b99] [com.apple.quicklook:cloudthumbnails] Calling request completionBlock for <private> without error.
+2026-12-27 15:23:25.861 I  Phonder[8321:7b99] [com.apple.quicklook:cloudthumbnails] Thumbnail generation duration of 0.063 for <private>. Most representative thumbnail generated: <private>
+2026-12-27 15:23:26.725 I  Phonder[8321:7b9d] [com.apple.quicklook:cloudthumbnails] Received thumbnail for <private>: data of length 1048576, bitmap format <private>, error (null), image <private>
+2026-12-27 15:23:26.725 I  Phonder[8321:7b9d] [com.apple.quicklook:cloudthumbnails] Calling request completionBlock for <private> without error.
+2026-12-27 15:23:26.725 I  Phonder[8321:7b9d] [com.apple.quicklook:cloudthumbnails] Thumbnail generation duration of 0.037 for <private>. Most representative thumbnail generated: <private>
+2026-12-27 15:23:31.401 I  Phonder[8321:6f78] [com.apple.quicklook:Preview Loading] start loading item <private>
+2026-12-27 15:23:31.401 I  Phonder[8321:6f78] [com.apple.quicklook:Preview Loading] created <private> (customView: (null))
+2026-12-27 15:23:31.401 I  Phonder[8321:6f78] [com.apple.quicklook:Preview Loading] start loading <private> with forced displayBundleID (null)
+2026-12-27 15:23:31.405 I  Phonder[8321:7b9b] [com.apple.quicklook:Preview Loading] got displayBundleID com.apple.qldisplay.Image for <private>
+2026-12-27 15:23:32.046 I  Phonder[8321:6f78] [com.apple.quicklook:Preview Loading] timed out loading document: <private>
+2026-12-27 15:23:32.046 I  Phonder[8321:6f78] [com.apple.quicklook:Preview Loading] setting displayable from <private> to <private>
+2026-12-27 15:23:32.087 I  Phonder[8321:6f78] [com.apple.quicklook:Preview Loading] document <private> got display bundle <private>
+2026-12-27 15:23:32.087 I  Phonder[8321:6f78] [com.apple.quicklook:Panel] previewView:<private> gotDisplayBundle:<private> forPreviewItem:<private>
+2026-12-27 15:23:32.333 I  Phonder[8321:6f78] [com.apple.quicklook:General] DID LOAD <private>
+2026-12-27 15:23:32.335 I  Phonder[8321:6f78] [com.apple.quicklook:Preview Loading] document <private> did load
+2026-12-27 15:23:32.640 I  Phonder[8321:6f78] [com.apple.quicklook:Preview Loading] setting displayable from <private> to <private>
+2026-12-27 15:23:32.658 I  Phonder[8321:6f78] [com.apple.quicklook:Panel] previewView:<private> didShowPreviewItem:<private>
+2026-12-27 15:23:33.292 I  Phonder[8321:6f78] [com.apple.quicklook:Preview Loading] start loading item <private>
+2026-12-27 15:23:33.292 I  Phonder[8321:6f78] [com.apple.quicklook:Preview Loading] created <private> (customView: (null))
+2026-12-27 15:23:33.292 I  Phonder[8321:6f78] [com.apple.quicklook:Preview Loading] start loading <private> with forced displayBundleID (null)
+2026-12-27 15:23:33.296 I  Phonder[8321:7b9d] [com.apple.quicklook:Preview Loading] got displayBundleID com.apple.qldisplay.Image for <private>
+2026-12-27 15:23:33.309 I  Phonder[8321:6f78] [com.apple.quicklook:Preview Loading] document <private> got display bundle <private>
+2026-12-27 15:23:33.309 I  Phonder[8321:6f78] [com.apple.quicklook:Panel] previewView:<private> gotDisplayBundle:<private> forPreviewItem:<private>
+2026-12-27 15:23:33.493 I  Phonder[8321:6f78] [com.apple.quicklook:General] DID LOAD <private>
+2026-12-27 15:23:33.494 I  Phonder[8321:6f78] [com.apple.quicklook:Preview Loading] document <private> did load
+2026-12-27 15:23:33.494 I  Phonder[8321:6f78] [com.apple.quicklook:Preview Loading] setting displayable from <private> to <private>
+2026-12-27 15:23:33.516 I  Phonder[8321:6f78] [com.apple.quicklook:Panel] previewView:<private> didShowPreviewItem:<private>
+2026-12-27 15:23:37.854 I  Phonder[8321:6f78] [com.apple.quicklook:Preview Loading] start loading item (null)
+2026-12-27 15:23:37.854 I  Phonder[8321:6f78] [com.apple.quicklook:Preview Loading] setting displayable from <private> to <private>
+2026-12-27 15:24:36.474 I  Phonder[8321:97fb] [com.apple.quicklook:cloudthumbnails] Received thumbnail for <private>: data of length 1048576, bitmap format <private>, error (null), image <private>
+2026-12-27 15:24:36.474 I  Phonder[8321:97fb] [com.apple.quicklook:cloudthumbnails] Calling request completionBlock for <private> without error.
+2026-12-27 15:24:36.474 I  Phonder[8321:97fb] [com.apple.quicklook:cloudthumbnails] Thumbnail generation duration of 0.054 for <private>. Most representative thumbnail generated: <private>
+2026-12-27 15:24:40.632 I  Phonder[8321:7b9b] [com.apple.quicklook:Generator] Launch Services Database change notification (com.apple.LaunchServices.DatabaseChange). Resetting Generator caches.
+2026-12-27 15:24:41.820 I  Phonder[8321:979e] [com.apple.quicklook:cloudthumbnails] Received thumbnail for <private>: data of length 1048576, bitmap format <private>, error (null), image <private>
+2026-12-27 15:24:41.821 I  Phonder[8321:979e] [com.apple.quicklook:cloudthumbnails] Calling request completionBlock for <private> without error.
+2026-12-27 15:24:41.821 I  Phonder[8321:979e] [com.apple.quicklook:cloudthumbnails] Thumbnail generation duration of 0.041 for <private>. Most representative thumbnail generated: <private>

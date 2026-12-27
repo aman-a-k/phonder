@@ -1,0 +1,174 @@
+ok   finds the phone
+ok   fills the sidebar
+ok   shows the storage
+ok   opens a folder
+ok   draws photo thumbnails
+ok   turns portrait photos upright
+ok   draws video thumbnails
+ok   draws PDF pages
+ok   turns rotated PDF pages
+ok   draws the first page of documents
+ok   draws album art
+ok   damaged PDFs keep their icon
+ok   keeps the selection between views
+ok   adds to the folder on screen as Icons
+ok   makes a folder as Icons
+ok   starts renaming as Icons
+ok   renames it as Icons
+ok   deletes it as Icons
+ok   adds to the folder on screen as List
+ok   makes a folder as List
+ok   starts renaming as List
+ok   renames it as List
+ok   deletes it as List
+ok   adds to the folder on screen as Columns
+ok   makes a folder as Columns
+ok   starts renaming as Columns
+ok   renames it as Columns
+ok   deletes it as Columns
+ok   copies a folder to the phone
+ok   saves photos to the Mac
+ok   keeps both when a name is taken
+ok   delivers items dragged to Finder
+ok   pastes a copy
+ok   selects what was pasted
+ok   duplicates
+ok   leaves the original alone
+ok   pastes files copied in Finder
+ok   the preview opens at once as list (213 ms, of which 64 for the picture)
+ok   it starts with the small picture
+ok   space previews the photo as list
+ok   space closes the preview as list
+ok   the preview opens at once as columns (122 ms, of which 67 for the picture)
+ok   it starts with the small picture
+ok   space previews the photo as columns
+ok   space closes the preview as columns
+ok   the preview opens at once as gallery (183 ms, of which 61 for the picture)
+ok   it starts with the small picture
+ok   space previews the photo as gallery
+ok   space closes the preview as gallery
+ok   the preview opens at once as icons (159 ms, of which 80 for the picture)
+ok   it starts with the small picture
+ok   space previews the photo as icons
+ok   the preview follows the selection
+ok   gets the next file ready
+ok   space closes the preview as icons
+ok   space previews a video
+ok   space closes the video
+ok   a document opens at once (220 ms)
+ok   space previews a document
+ok   space closes the document
+ok   gets a selected photo ready
+ok   lists the files to delete
+ok   ⌘⌫ takes “Bin” away at once
+ok   ⌘⌫ takes “Again.txt” away at once
+ok   ⌘⌫ takes “Bin me.txt” away at once
+ok   deleted items don’t flash back
+ok   ⌘⌫ moves to Deleted
+ok   nothing is left behind
+ok   Deleted is in the sidebar
+ok   ⌘Z brings the last one back
+ok   ⌘Z leaves the others in Deleted
+ok   ⌘Z again brings back the one before
+ok   ⌘Z still leaves the first in Deleted
+ok   ⇧⌘Z deletes it again
+ok   keeps both when the name is taken
+ok   puts it back under its own name
+ok   ⇧⌘⌫ empties Deleted
+ok   emptying leaves other files alone
+ok   shows every picture
+ok   a deleted file leaves the window within 50 ms
+ok   the preview goes on to the next file
+ok   the other files keep their pictures
+ok   a deleted file is in Deleted soon
+     deleting: window 9 ms, phone 231 ms
+ok   ⌘Z brings the photo back
+ok   deleting as Icons selects the one next to it
+ok   moves it to Deleted
+ok   the selection stays
+ok   ⌘Z brings it back
+ok   deleting as Icons selects the one next to it
+ok   moves it to Deleted
+ok   the selection stays
+ok   ⌘Z brings it back
+ok   deleting as List selects the one next to it
+ok   moves it to Deleted
+ok   the selection stays
+ok   ⌘Z brings it back
+ok   deleting as List selects the one next to it
+ok   moves it to Deleted
+ok   the selection stays
+ok   ⌘Z brings it back
+ok   deleting as Columns selects the one next to it
+ok   moves it to Deleted
+ok   the selection stays
+ok   ⌘Z brings it back
+ok   deleting as Columns selects the one next to it
+ok   moves it to Deleted
+ok   the selection stays
+ok   ⌘Z brings it back
+ok   deleting as Gallery selects the one next to it
+ok   moves it to Deleted
+ok   the selection stays
+ok   ⌘Z brings it back
+ok   deleting as Gallery selects the one next to it
+ok   moves it to Deleted
+ok   the selection stays
+ok   ⌘Z brings it back
+     moving 4 files: 13 ms
+ok   moves files quickly
+ok   moved files leave their folder
+ok   moved files are in the new folder
+ok   moves them back
+ok   ⌃⌘2 groups by kind
+ok   groups hold every item as List
+ok   groups hold every item as Icons
+ok   groups dates like Finder
+ok   ⌃⌘0 stops grouping
+ok   ⌥⌘O opens the overview
+ok   looks through the phone
+ok   finds copies under other names
+ok   keeps the latest one
+ok   finds the cache
+ok   suggests installers and unfinished downloads
+ok   suggestions start unticked
+ok   deletes the cache
+ok   deletes the older copies
+ok   leaves the latest copy
+ok   takes them off the list
+ok   ⌘[ leaves the overview
+ok   promises a file that isn’t ready
+ok   hands a video to another app
+ok   offers a file that is ready
+ok   hands a video to another app
+ok   ⌘C gives other apps a real file
+ok   ⌘C still knows the phone item
+ok   ⌘2 changes the view
+ok   ⌘3 changes the view
+ok   ⌘4 changes the view
+ok   ⌘1 changes the view
+ok   ⌘↑ opens the enclosing folder
+ok   ⌘↑ selects the folder it came from
+ok   ⌘↓ opens the selection
+ok   ⌘[ goes back
+ok   ⌘] goes forward
+ok   ⇧⌘O opens Documents
+ok   ⌥⌘L opens Downloads
+ok   ⇧⌘H opens the storage
+ok   goes to a typed path
+ok   ⇧⌘P shows the preview
+ok   ⌘A selects everything
+ok   ⌥⌘A selects nothing
+ok   ⌥⌘V moves
+ok   ⌘Z undoes a move
+ok   renames a file
+ok   ⌘Z undoes a rename
+ok   searches the phone
+ok   leaves the search
+ok   goes back
+ok   goes forward
+ok   goes to the enclosing folder
+ok   notices new files on the phone
+ok   ejects
+ok   returns to the welcome screen
+PASSED
