@@ -43,7 +43,7 @@ final class ColumnsViewController: NSViewController, FileView {
             x += column.width
         }
         if let preview {
-            let width = max(280, scroll.contentSize.width - x)
+            let width = max(240, scroll.contentSize.width - x)
             preview.frame = NSRect(x: x, y: 0, width: width, height: height)
             x += width
         }
@@ -240,6 +240,7 @@ final class Column: NSObject, NSTableViewDataSource, NSTableViewDelegate {
             }
             return self.owner?.browser?.handleKey(event) ?? false
         }
+        table.onRename = { [weak self] in self?.owner?.browser?.renameItem(nil) }
         table.onMenu = { [weak self] row in
             guard let self, let owner = self.owner else { return nil }
             owner.focus(self)
@@ -303,8 +304,9 @@ final class Column: NSObject, NSTableViewDataSource, NSTableViewDelegate {
     }
 
     @objc private func openClicked() {
-        guard let node = selected.first, table.clickedRow >= 0, !node.isFolder else { return }
-        owner?.browser?.openSelection()
+        guard let node = selected.first, table.clickedRow >= 0 else { return }
+        // A folder is already open in the next column.
+        if !node.isFolder || NSEvent.modifierFlags.contains(.command) { owner?.browser?.doubleClicked() }
     }
 
     func numberOfRows(in table: NSTableView) -> Int { items.count }
@@ -349,6 +351,16 @@ final class FileTableView: NSTableView {
     var onKey: ((NSEvent) -> Bool)?
     var onMenu: ((Int) -> NSMenu?)?
     var onFocus: (() -> Void)?
+    private let slowClick = SlowClick()
+    var onRename: (() -> Void)?
+
+    override func mouseDown(with event: NSEvent) {
+        slowClick.track(event, isCandidate: hitsSelectedName(event), mouseDown: { super.mouseDown(with: event) }) { [weak self] in
+            guard let self, self.selectedRowIndexes.count == 1, self.window?.firstResponder === self else { return }
+            self.onRename?()
+        }
+    }
+
 
     override func keyDown(with event: NSEvent) {
         if onKey?(event) != true { super.keyDown(with: event) }
@@ -364,7 +376,7 @@ final class FileTableView: NSTableView {
     }
 }
 
-final class ColumnCell: NSTableCellView {
+final class ColumnCell: NSTableCellView, NamedCell {
     let field = NameField()
     private let icon = FileIconView(frame: .zero)
     private let arrow = NSImageView()

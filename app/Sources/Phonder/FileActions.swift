@@ -154,10 +154,16 @@ enum FileActions {
     static func delete(_ nodes: [Node]) async {
         let nodes = topmost(nodes).filter { !$0.isRoot }
         guard let phone = nodes.first?.key.phone else { return }
-        await TransferCenter.shared.run(
+        let result = await TransferCenter.shared.run(
             title("Deleting", nodes.map(\.name)), symbol: "trash", op: "delete",
             ["phone": phone, "items": nodes.map(\.reference)]
         )
+        if let result {
+            let kept = Set(result.list("failed").map { $0.id("handle") })
+            for node in nodes where !kept.contains(node.key.handle) {
+                node.parent?.children?.removeAll { $0.key == node.key }
+            }
+        }
         finished(on: phone)
     }
 }

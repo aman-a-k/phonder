@@ -97,6 +97,46 @@ final class NameField: NSTextField, NSTextFieldDelegate {
     }
 }
 
+/// A cell that shows an item's name.
+protocol NamedCell: NSView {
+    var field: NameField { get }
+}
+
+/// Starts a rename when the name of the only selected item is clicked again, as Finder does.
+@MainActor
+final class SlowClick {
+    private var pending: DispatchWorkItem?
+
+    /// `isCandidate` says whether the item was already the only selected one before this click.
+    func track(_ event: NSEvent, isCandidate: Bool, mouseDown: () -> Void, rename: @escaping () -> Void) {
+        pending?.cancel()
+        pending = nil
+        let start = NSEvent.mouseLocation
+        mouseDown()
+        let end = NSEvent.mouseLocation
+        let plain = event.modifierFlags.intersection([.command, .shift, .control, .option]).isEmpty
+        guard isCandidate, plain, event.clickCount == 1, hypot(end.x - start.x, end.y - start.y) < 4 else { return }
+        let work = DispatchWorkItem { MainActor.assumeIsolated { rename() } }
+        pending = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + NSEvent.doubleClickInterval, execute: work)
+    }
+
+    func cancel() { pending?.cancel() }
+}
+
+extension NSTableView {
+    /// Whether a click hits the name of the only selected row.
+    func hitsSelectedName(_ event: NSEvent) -> Bool {
+        let point = convert(event.locationInWindow, from: nil)
+        let row = row(at: point)
+        guard row >= 0, selectedRowIndexes == [row], window?.firstResponder === self,
+              let cell = view(atColumn: column(at: point), row: row, makeIfNecessary: false) as? NamedCell else { return false }
+        var frame = cell.convert(cell.field.frame, to: self)
+        frame.size.width = min(frame.width, cell.field.intrinsicContentSize.width)
+        return frame.contains(point)
+    }
+}
+
 /// A file's icon, replaced by a picture of its contents once that has been read from the phone.
 final class FileIconView: NSImageView {
     private var cancel: (() -> Void)?

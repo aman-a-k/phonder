@@ -49,6 +49,7 @@ final class ListViewController: NSViewController, FileView, NSOutlineViewDataSou
         outline.setDraggingSourceOperationMask([.copy, .move, .generic], forLocal: true)
         outline.setAccessibilityLabel("Files")
         outline.onKey = { [weak self] in self?.browser?.handleKey($0) ?? false }
+        outline.onRename = { [weak self] in self?.browser?.renameItem(nil) }
         outline.onMenu = { [weak self] row in
             guard let self else { return nil }
             return self.menuSelection(row: row, isSelected: self.outline.isRowSelected(row),
@@ -65,7 +66,7 @@ final class ListViewController: NSViewController, FileView, NSOutlineViewDataSou
 
     @objc private func openClicked() {
         guard outline.clickedRow >= 0 else { return }
-        browser?.openSelection()
+        browser?.doubleClicked()
     }
 
     // Showing
@@ -200,6 +201,16 @@ final class ListViewController: NSViewController, FileView, NSOutlineViewDataSou
 final class FileOutlineView: NSOutlineView {
     var onKey: ((NSEvent) -> Bool)?
     var onMenu: ((Int) -> NSMenu?)?
+    private let slowClick = SlowClick()
+    var onRename: (() -> Void)?
+
+    override func mouseDown(with event: NSEvent) {
+        slowClick.track(event, isCandidate: hitsSelectedName(event), mouseDown: { super.mouseDown(with: event) }) { [weak self] in
+            guard let self, self.selectedRowIndexes.count == 1, self.window?.firstResponder === self else { return }
+            self.onRename?()
+        }
+    }
+
 
     override func keyDown(with event: NSEvent) {
         if onKey?(event) != true { super.keyDown(with: event) }
@@ -210,7 +221,7 @@ final class FileOutlineView: NSOutlineView {
     }
 }
 
-final class NameCell: NSTableCellView {
+final class NameCell: NSTableCellView, NamedCell {
     let field = NameField()
     private let icon = FileIconView(frame: .zero)
 

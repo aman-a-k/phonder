@@ -38,7 +38,8 @@ final class IconsViewController: NSViewController, FileView, NSCollectionViewDat
         grid.setDraggingSourceOperationMask([.copy, .move, .generic], forLocal: true)
         grid.setAccessibilityLabel("Files")
         grid.onKey = { [weak self] in self?.browser?.handleKey($0) ?? false }
-        grid.onOpen = { [weak self] in self?.browser?.openSelection() }
+        grid.onOpen = { [weak self] in self?.browser?.doubleClicked() }
+        grid.onRename = { [weak self] in self?.browser?.renameItem(nil) }
         grid.nameAt = { [weak self] in self?.items.indices.contains($0) == true ? self?.items[$0].name : nil }
         grid.onMenu = { [weak self] path in
             guard let self else { return nil }
@@ -177,6 +178,8 @@ final class IconsViewController: NSViewController, FileView, NSCollectionViewDat
 final class FileGridView: NSCollectionView {
     var onKey: ((NSEvent) -> Bool)?
     var onOpen: (() -> Void)?
+    var onRename: (() -> Void)?
+    private let slowClick = SlowClick()
     var onMenu: ((IndexPath?) -> NSMenu?)?
     var nameAt: ((Int) -> String?)?
     private var typed = ""
@@ -188,8 +191,16 @@ final class FileGridView: NSCollectionView {
     }
 
     override func mouseDown(with event: NSEvent) {
-        super.mouseDown(with: event)
         let point = convert(event.locationInWindow, from: nil)
+        var isCandidate = false
+        if let path = indexPathForItem(at: point), selectionIndexPaths == [path], window?.firstResponder === self,
+           let tile = item(at: path) as? IconItem, !tile.name.isHidden {
+            isCandidate = tile.view.convert(tile.name.frame, to: self).contains(point)
+        }
+        slowClick.track(event, isCandidate: isCandidate, mouseDown: { super.mouseDown(with: event) }) { [weak self] in
+            guard let self, self.selectionIndexPaths.count == 1, self.window?.firstResponder === self else { return }
+            self.onRename?()
+        }
         if event.clickCount == 2, indexPathForItem(at: point) != nil { onOpen?() }
     }
 

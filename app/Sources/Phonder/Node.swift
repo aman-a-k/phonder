@@ -48,6 +48,13 @@ final class Node: NSObject {
     var isRoot: Bool { key.handle == 0 }
     var isHidden: Bool { name.hasPrefix(".") }
 
+    /// The path Android apps and tools use. The first storage is `/sdcard`.
+    var path: String {
+        let top = trail[0]
+        let isMain = PhoneStore.shared.phone(key.phone)?.roots.first?.key == top.key
+        return ([isMain ? "/sdcard" : "/\(top.name)"] + trail.dropFirst().map(\.name)).joined(separator: "/")
+    }
+
     /// From the storage down to this item.
     var trail: [Node] { (parent?.trail ?? []) + [self] }
 
@@ -102,7 +109,7 @@ enum FileKind {
         return first.uppercased() + text.dropFirst()
     }
 
-    static let storageIcon = NSWorkspace.shared.icon(for: .volume)
+    static let storageIcon = NSWorkspace.shared.icon(forFile: "/")
 }
 
 @MainActor

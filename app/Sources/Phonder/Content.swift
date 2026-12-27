@@ -13,8 +13,11 @@ final class ContentViewController: NSViewController {
     let status = StatusBar()
     private(set) var fileView: FileView?
     private let stage = NSView()
+    private let paneHolder = NSView()
     private let message = NSTextField(wrappingLabelWithString: "")
     private let spinner = NSProgressIndicator()
+    private var pane: PreviewColumn?
+    private var paneItem: Node.Key?
     private var welcome: NSView?
     private var shownMode: ViewMode?
 
@@ -23,14 +26,20 @@ final class ContentViewController: NSViewController {
         path.onOpen = { [weak self] in self?.browser?.go(to: $0) }
         status.onSize = { [weak self] in self?.browser?.iconSize = $0 }
         status.iconSize = browser?.iconSize ?? 72
-        let stack = NSStackView(views: [stage, path, status])
+        let middle = NSStackView(views: [stage, paneHolder])
+        middle.orientation = .horizontal
+        middle.spacing = 0
+        middle.detachesHiddenViews = true
+        paneHolder.widthAnchor.constraint(equalToConstant: 250).isActive = true
+        stage.setContentHuggingPriority(.init(1), for: .horizontal)
+        let stack = NSStackView(views: [middle, path, status])
         stack.orientation = .vertical
         stack.spacing = 0
         stack.distribution = .fill
         stack.detachesHiddenViews = true
         stack.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(stack)
-        stage.setContentHuggingPriority(.init(1), for: .vertical)
+        middle.setContentHuggingPriority(.init(1), for: .vertical)
         message.alignment = .center
         message.textColor = .secondaryLabelColor
         message.font = .systemFont(ofSize: 15)
@@ -47,7 +56,9 @@ final class ContentViewController: NSViewController {
             stack.bottomAnchor.constraint(equalTo: view.bottomAnchor),
             stack.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             stack.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            stage.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            middle.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            stage.heightAnchor.constraint(equalTo: middle.heightAnchor),
+            paneHolder.heightAnchor.constraint(equalTo: middle.heightAnchor),
             path.widthAnchor.constraint(equalTo: stack.widthAnchor),
             status.widthAnchor.constraint(equalTo: stack.widthAnchor),
             message.centerXAnchor.constraint(equalTo: stage.centerXAnchor),
@@ -70,6 +81,11 @@ final class ContentViewController: NSViewController {
         ])
     }
 
+    func setIconSize(_ size: CGFloat) {
+        status.iconSize = size
+        browser?.iconSize = size
+    }
+
     func setMode(_ mode: ViewMode) {
         _ = view
         guard mode != shownMode else { return }
@@ -90,6 +106,7 @@ final class ContentViewController: NSViewController {
         fill(new.view)
         new.view.isHidden = welcome != nil
         fileView = new
+        updateBars()
         view.layoutSubtreeIfNeeded()
     }
 
@@ -122,7 +139,34 @@ final class ContentViewController: NSViewController {
         }
     }
 
+    /// Fills Finder's preview pane, if it is open.
+    func showPreview(_ node: Node?) {
+        guard !paneHolder.isHidden, node?.key != paneItem else { return }
+        paneItem = node?.key
+        pane?.removeFromSuperview()
+        pane = nil
+        guard let node else { return }
+        let new = PreviewColumn(node)
+        new.translatesAutoresizingMaskIntoConstraints = false
+        paneHolder.addSubview(new)
+        NSLayoutConstraint.activate([
+            new.topAnchor.constraint(equalTo: paneHolder.topAnchor),
+            new.bottomAnchor.constraint(equalTo: paneHolder.bottomAnchor),
+            new.leadingAnchor.constraint(equalTo: paneHolder.leadingAnchor),
+            new.trailingAnchor.constraint(equalTo: paneHolder.trailingAnchor),
+        ])
+        pane = new
+    }
+
     func updateBars() {
+        // Columns and the gallery have a preview of their own.
+        let fits = shownMode == .icons || shownMode == .list
+        paneHolder.isHidden = !Preference.flag(Preference.showPreview) || welcome != nil || !fits
+        if paneHolder.isHidden {
+            pane?.removeFromSuperview()
+            pane = nil
+            paneItem = nil
+        }
         path.isHidden = !Preference.flag(Preference.showPathBar) || welcome != nil
         status.isHidden = !Preference.flag(Preference.showStatusBar) || welcome != nil
     }

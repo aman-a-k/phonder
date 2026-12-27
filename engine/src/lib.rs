@@ -149,7 +149,7 @@ pub unsafe extern "C" fn phonder_start(callback: Callback, demo_dir: *const c_ch
         });
         let engine = Engine::new(sink);
         if let Some(dir) = demo {
-            devices::register_demo("DEMO0001", &dir);
+            devices::register_demo("DEMO0001", &dir, true);
         }
         runtime.spawn(devices::watch(engine.clone()));
         (runtime, engine)

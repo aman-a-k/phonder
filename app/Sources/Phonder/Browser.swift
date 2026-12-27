@@ -83,13 +83,13 @@ final class Browser: NSWindowController, NSWindowDelegate, NSMenuItemValidation,
         sidebar.browser = self
         content.browser = self
         let left = NSSplitViewItem(sidebarWithViewController: sidebar)
-        left.minimumThickness = 170
+        left.minimumThickness = 190
         left.maximumThickness = 320
         split.addSplitViewItem(left)
         let right = NSSplitViewItem(viewController: content)
         right.minimumThickness = 400
         split.addSplitViewItem(right)
-        split.splitView.autosaveName = "Browser"
+        split.splitView.autosaveName = "Browser 1"
         window.contentViewController = split
         window.setContentSize(NSSize(width: 1060, height: 660))
         window.center()
@@ -197,6 +197,11 @@ final class Browser: NSWindowController, NSWindowDelegate, NSMenuItemValidation,
                 }
             } catch {
                 guard !Task.isCancelled, self.folder === folder else { return }
+                if (error as? EngineError)?.code == "missing", !folder.isRoot {
+                    let again = await PhoneStore.shared.findAgain(folder)
+                    guard !Task.isCancelled, self.folder === folder else { return }
+                    if let next = again ?? folder.parent { return visit(Stop(folder: next), remember: false) }
+                }
                 content.setMessage(.text(error.localizedDescription))
             }
         }
@@ -313,6 +318,7 @@ final class Browser: NSWindowController, NSWindowDelegate, NSMenuItemValidation,
     func selectionChanged() {
         updateStatus()
         QuickLook.shared.selectionChanged(selected, in: self)
+        content.showPreview(selected.count == 1 ? selected[0] : nil)
         window?.toolbar?.validateVisibleItems()
         if mode != .columns, !isSearching {
             let one = selected.count == 1 ? selected[0] : nil
@@ -355,7 +361,44 @@ final class Browser: NSWindowController, NSWindowDelegate, NSMenuItemValidation,
         return true
     }
 
+    // Undo
+
+    private let undo = UndoManager()
+
+    func windowWillReturnUndoManager(_ window: NSWindow) -> UndoManager? { undo }
+
+    /// Lets Undo put moved items back where they came from.
+    func canUndoMove(of items: [DraggedItem], now handles: [UInt64], in folder: Node) {
+        // After a partial move it isn't certain which item is which.
+        guard !handles.isEmpty, handles.count == items.count, Set(items.map(\.key.phone)) == [folder.key.phone] else { return }
+        undo.registerUndo(withTarget: self) { browser in
+            let origins = Dictionary(grouping: zip(items, handles).map { ($0, $1) }) { $0.0.parent }
+            Task {
+                for (origin, group) in origins {
+                    guard let origin else { continue }
+                    let back = group.map { item, handle in
+                        DraggedItem(key: .init(phone: folder.key.phone, storage: folder.key.storage, handle: handle),
+                                    parent: folder.key, name: item.name, isFolder: item.isFolder)
+                    }
+                    let place = Node(key: origin, name: "its old place", isFolder: true, parent: nil)
+                    let returned = await FileActions.relocate(back, to: place, copy: false)
+                    browser.canUndoMove(of: back, now: returned, in: place)
+                }
+                browser.undo.setActionName("Move")
+                browser.reloadVisible()
+            }
+        }
+        undo.setActionName("Move")
+    }
+
     // Commands
+
+    /// Command opens folders in a new tab. Option replaces this window.
+    func doubleClicked() {
+        let nodes = selected
+        if NSEvent.modifierFlags.contains(.command), nodes.contains(where: \.isFolder) { return openInNewTab(nil) }
+        openSelection()
+    }
 
     func openSelection() {
         let nodes = selected
@@ -366,7 +409,11 @@ final class Browser: NSWindowController, NSWindowDelegate, NSMenuItemValidation,
 
     func rename(_ node: Node, to name: String) {
         Task {
-            _ = await FileActions.rename(node, to: name)
+            let old = node.name
+            if await FileActions.rename(node, to: name) {
+                undo.registerUndo(withTarget: self) { $0.rename(node, to: old) }
+                undo.setActionName("Rename")
+            }
             if let parent = node.parent { _ = try? await PhoneStore.shared.load(parent) }
             refreshView()
         }
@@ -388,6 +435,66 @@ final class Browser: NSWindowController, NSWindowDelegate, NSMenuItemValidation,
             go(to: parent)
             Task { await reveal([folder.key.handle], in: parent) }
         }
+    }
+
+    @objc func showEnclosingInNewWindow(_ sender: Any?) {
+        if let parent = folder?.parent { Browser.openWindow(at: parent) }
+    }
+
+    @objc func goToStorage(_ sender: Any?) {
+        if let root = (phone ?? PhoneStore.shared.phones.first)?.roots.first { go(to: root) }
+    }
+
+    @objc func goToFolder(_ sender: Any?) {
+        guard let window, let phone, let first = phone.roots.first else { return }
+        let alert = NSAlert()
+        alert.messageText = "Go to the folder:"
+        let field = NSTextField(string: "")
+        field.placeholderString = "/sdcard/DCIM/Camera"
+        field.frame = NSRect(x: 0, y: 0, width: 280, height: 24)
+        alert.accessoryView = field
+        alert.addButton(withTitle: "Go")
+        alert.addButton(withTitle: "Cancel")
+        alert.window.initialFirstResponder = field
+        alert.beginSheetModal(for: window) { [weak self] answer in
+            guard answer == .alertFirstButtonReturn else { return }
+            let path = field.stringValue.trimmingCharacters(in: .whitespaces)
+            Task { await self?.go(toPath: path, on: phone, default: first) }
+        }
+    }
+
+    func go(toPath path: String, on phone: Phone, default first: Node) async {
+        var root = first
+        var rest = path
+        let prefixes = [("/sdcard", first), ("/storage/emulated/0", first)] + phone.roots.map { ("/\($0.name)", $0) }
+        for (prefix, node) in prefixes where rest == prefix || rest.hasPrefix(prefix + "/") {
+            root = node
+            rest.removeFirst(prefix.count)
+            break
+        }
+        if let found = await PhoneStore.shared.resolve(rest, from: root) {
+            go(to: found)
+        } else {
+            Problems.alert("The folder can’t be found.", "There is no folder “\(path)” on \(phone.name).")
+        }
+    }
+
+    @objc func copyPath(_ sender: Any?) {
+        let nodes = selected.isEmpty ? [folder].compactMap { $0 } : selected
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(nodes.map(\.path).joined(separator: "\n"), forType: .string)
+    }
+
+    @objc func deselectEverything(_ sender: Any?) { fileView?.select([]) }
+
+    @objc func biggerIcons(_ sender: Any?) { content.setIconSize(min(256, iconSize + 16)) }
+
+    @objc func smallerIcons(_ sender: Any?) { content.setIconSize(max(32, iconSize - 16)) }
+
+    @objc func togglePreview(_ sender: Any?) {
+        flip(Preference.showPreview)
+        content.updateBars()
+        content.showPreview(selected.count == 1 ? selected[0] : nil)
     }
 
     @objc func goBack(_ sender: Any?) {
@@ -433,9 +540,14 @@ final class Browser: NSWindowController, NSWindowDelegate, NSMenuItemValidation,
         Task { await reveal(await FileActions.duplicate(items, in: folder), in: folder) }
     }
 
-    @objc func deleteItems(_ sender: Any?) {
+    @objc func deleteItems(_ sender: Any?) { delete(asking: true) }
+
+    /// Finder's Option-Command-Delete.
+    @objc func deleteWithoutAsking(_ sender: Any?) { delete(asking: false) }
+
+    private func delete(asking: Bool) {
         let nodes = selected
-        guard !nodes.isEmpty, FileActions.confirmDelete(nodes) else { return }
+        guard !nodes.isEmpty, !asking || FileActions.confirmDelete(nodes) else { return }
         Task {
             await FileActions.delete(nodes)
             let gone = Set(nodes.map(\.key))
@@ -585,6 +697,7 @@ final class Browser: NSWindowController, NSWindowDelegate, NSMenuItemValidation,
         case #selector(changeSort): item.state = item.representedObject as? String == order.key.rawValue ? .on : .off
         case #selector(toggleHidden): item.title = Preference.flag(Preference.showHidden) ? "Hide Hidden Files" : "Show Hidden Files"
         case #selector(togglePathBar): item.title = Preference.flag(Preference.showPathBar) ? "Hide Path Bar" : "Show Path Bar"
+        case #selector(togglePreview): item.title = Preference.flag(Preference.showPreview) ? "Hide Preview" : "Show Preview"
         case #selector(toggleStatusBar): item.title = Preference.flag(Preference.showStatusBar) ? "Hide Status Bar" : "Show Status Bar"
         case #selector(goToFavorite):
             return (phone ?? PhoneStore.shared.phones.first)?.favorites.contains { $0.title == item.title } ?? false
@@ -610,10 +723,14 @@ final class Browser: NSWindowController, NSWindowDelegate, NSMenuItemValidation,
         case #selector(renameItem): return nodes.count == 1
         case #selector(openInNewTab): return nodes.contains(where: \.isFolder)
         case #selector(previewItems): return nodes.contains { !$0.isFolder }
-        case #selector(openItem), #selector(duplicateItems), #selector(deleteItems), #selector(saveToMac),
-             #selector(saveToMacAs), #selector(copy(_:)):
+        case #selector(biggerIcons), #selector(smallerIcons): return folder != nil && mode == .icons
+        case #selector(showEnclosingInNewWindow): return folder?.parent != nil
+        case #selector(goToStorage): return PhoneStore.shared.phones.first?.roots.isEmpty == false
+        case #selector(openItem), #selector(duplicateItems), #selector(deleteItems), #selector(deleteWithoutAsking), #selector(saveToMac),
+             #selector(saveToMacAs), #selector(copy(_:)), #selector(deselectEverything):
             return !nodes.isEmpty
-        case #selector(getInfo), #selector(refreshFolder), #selector(ejectPhone), #selector(addToSidebar), #selector(find):
+        case #selector(getInfo), #selector(refreshFolder), #selector(ejectPhone), #selector(addToSidebar), #selector(find),
+             #selector(goToFolder), #selector(copyPath):
             return folder != nil
         default: return true
         }

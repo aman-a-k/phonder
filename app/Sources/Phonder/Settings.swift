@@ -9,6 +9,7 @@ enum Preference {
     static let iconSize = "iconSize"
     static let showPathBar = "showPathBar"
     static let showStatusBar = "showStatusBar"
+    static let showPreview = "showPreview"
     static let sortKey = "sortKey"
     static let sortAscending = "sortAscending"
 

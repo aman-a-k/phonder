@@ -219,7 +219,19 @@ final class PhoneStore {
         announce()
     }
 
-    private func resolve(_ path: String, from root: Node) async -> Node? {
+    /// Finds a folder again after the phone gave it a new handle, which Android does when it
+    /// scans its files. Returns `nil` if the folder is really gone.
+    func findAgain(_ folder: Node) async -> Node? {
+        guard let parent = folder.parent else { return nil }
+        var above = parent
+        if (try? await load(parent)) == nil {
+            guard let found = await findAgain(parent), (try? await load(found)) != nil else { return nil }
+            above = found
+        }
+        return above.children?.first { $0.isFolder && $0.name == folder.name }
+    }
+
+    func resolve(_ path: String, from root: Node) async -> Node? {
         var at = root
         for part in path.split(separator: "/") {
             if at.children == nil { _ = try? await load(at) }

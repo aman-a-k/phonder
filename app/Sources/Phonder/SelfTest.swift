@@ -72,8 +72,6 @@ final class SelfTest {
         UserDefaults.standard.set(true, forKey: Preference.showPathBar)
         browser.window?.setContentSize(NSSize(width: 1100, height: 680))
         browser.window?.center()
-        await photograph("0-welcome")
-
         await wait("finds the phone") { PhoneStore.shared.phones.first?.state == .ready }
         await wait("fills the sidebar") { PhoneStore.shared.phones.first?.favorites.count ?? 0 >= 5 }
         await wait("shows the storage") { self.browser.folder?.isRoot == true && self.browser.folder?.children != nil }
@@ -120,6 +118,7 @@ final class SelfTest {
 
         await editing()
         await copying()
+        await shortcuts()
         await searching()
         await history()
         finish()
@@ -214,6 +213,91 @@ final class SelfTest {
         QuickLook.shared.toggle([], in: browser)
     }
 
+    /// Presses a shortcut through the menu bar.
+    private func press(_ key: String, _ modifiers: NSEvent.ModifierFlags = .command) async {
+        let event = NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: browser.window?.windowNumber ?? 0, context: nil, characters: key,
+            charactersIgnoringModifiers: modifiers.contains(.shift) ? key.uppercased() : key, isARepeat: false, keyCode: 0)
+        let used = event.map { NSApp.mainMenu?.performKeyEquivalent(with: $0) ?? false } ?? false
+        if !used { check("shortcut \(modifiers.rawValue >> 17) \(key.debugDescription) is enabled", false) }
+        await pause(0.7)
+    }
+
+    private func shortcuts() async {
+        browser.window?.makeKeyAndOrderFront(nil)
+        guard let camera = await node("DCIM/Camera"), let documents = await node("Documents") else { return }
+        let up = String(UnicodeScalar(NSUpArrowFunctionKey)!), down = String(UnicodeScalar(NSDownArrowFunctionKey)!)
+        browser.go(to: camera)
+        await pause(0.5)
+        for (key, mode) in [("2", ViewMode.list), ("3", .columns), ("4", .gallery), ("1", .icons)] {
+            await press(key)
+            check("⌘\(key) changes the view", browser.mode == mode)
+        }
+        await press(up)
+        check("⌘↑ opens the enclosing folder", browser.folder?.name == "DCIM")
+        check("⌘↑ selects the folder it came from", browser.selected.first?.name == "Camera")
+        await press(down)
+        check("⌘↓ opens the selection", browser.folder?.key == camera.key)
+        await press("[")
+        check("⌘[ goes back", browser.folder?.name == "DCIM")
+        await press("]")
+        check("⌘] goes forward", browser.folder?.key == camera.key)
+        await press("o", [.command, .shift])
+        check("⇧⌘O opens Documents", browser.folder?.key == documents.key)
+        await press("l", [.command, .option])
+        check("⌥⌘L opens Downloads", browser.folder?.name == "Download")
+        await press("h", [.command, .shift])
+        check("⇧⌘H opens the storage", browser.folder?.isRoot == true)
+        if let phone = PhoneStore.shared.phones.first {
+            await browser.go(toPath: "/sdcard/Documents/College", on: phone, default: phone.roots[0])
+            check("goes to a typed path", browser.folder?.name == "College")
+        }
+        await press("p", [.command, .shift])
+        check("⇧⌘P shows the preview", Preference.flag(Preference.showPreview))
+        browser.go(to: camera)
+        await pause(0.6)
+        browser.fileView?.select(Set(camera.children!.prefix(1).map(\.key)))
+        await photograph("9-preview")
+        await press("p", [.command, .shift])
+        await press("a")
+        check("⌘A selects everything", browser.selected.count == camera.children?.count)
+        await press("a", [.command, .option])
+        check("⌥⌘A selects nothing", browser.selected.isEmpty)
+
+        // Move with ⌘C and ⌥⌘V, then take it back with ⌘Z.
+        guard let file = camera.children?.first(where: { $0.name == "Night sky.jpg" }) else { return }
+        browser.fileView?.select([file.key])
+        await press("c")
+        browser.go(to: documents)
+        await pause(0.6)
+        await press("v", [.command, .option])
+        await wait("⌥⌘V moves") { self.onPhone("Documents/Night sky.jpg") && !self.onPhone("DCIM/Camera/Night sky.jpg") }
+        await pause(1)
+        await press("z")
+        await wait("⌘Z undoes a move") { self.onPhone("DCIM/Camera/Night sky.jpg") && !self.onPhone("Documents/Night sky.jpg") }
+        await pause(1)
+        if let notes = await node("Documents")?.children?.first(where: { $0.name == "Notes.txt" }) {
+            browser.rename(notes, to: "Renamed.txt")
+            await wait("renames a file") { self.onPhone("Documents/Renamed.txt") }
+            await pause(1)
+            await press("z")
+            await wait("⌘Z undoes a rename") { self.onPhone("Documents/Notes.txt") }
+        }
+
+        // Two commands must not share a shortcut.
+        var seen: Set<String> = []
+        func visit(_ menu: NSMenu) {
+            for item in menu.items {
+                if let sub = item.submenu, sub !== NSApp.servicesMenu, sub !== NSApp.windowsMenu { visit(sub) }
+                guard !item.keyEquivalent.isEmpty else { continue }
+                let id = "\(item.keyEquivalentModifierMask.rawValue)-\(item.keyEquivalent)"
+                if !seen.insert(id).inserted { check("“\(item.title)” has its own shortcut", false) }
+            }
+        }
+        NSApp.mainMenu.map(visit)
+    }
+
     private func searching() async {
         guard let root = PhoneStore.shared.phones.first?.roots.first else { return }
         browser.go(to: root)
@@ -251,6 +335,7 @@ final class SelfTest {
             PhoneStore.shared.eject(phone)
             await wait("ejects") { PhoneStore.shared.phones.isEmpty }
             check("returns to the welcome screen", browser.folder == nil)
+            await photograph("0-welcome")
         }
     }
 

@@ -143,7 +143,7 @@ pub async fn connect(info: &MtpDeviceInfo) -> Result<Phone, Error> {
 }
 
 /// Shows a folder on this computer as a phone, for trying the app out and for its tests.
-pub fn register_demo(serial: &str, dir: &Path) -> MtpDeviceInfo {
+pub fn register_demo(serial: &str, dir: &Path, watch_folder: bool) -> MtpDeviceInfo {
     let storage = |name: &str, folder: &str, gigabytes: u64| VirtualStorageConfig {
         description: name.into(),
         capacity: gigabytes * 1_000_000_000,
@@ -160,6 +160,7 @@ pub fn register_demo(serial: &str, dir: &Path) -> MtpDeviceInfo {
         model: "V40 Pro".into(),
         serial: serial.into(),
         storages,
+        watch_backing_dirs: watch_folder,
         utc_offset: mtp_rs::UtcOffset::from_minutes(minutes as i16)
             .unwrap_or(mtp_rs::UtcOffset::UTC),
         ..Default::default()
@@ -250,7 +251,8 @@ impl Engine {
 
     /// Connects a simulated phone straight away. For tests, which don't run the watcher.
     pub async fn attach_simulated(self: &Arc<Self>, serial: &str, dir: &Path) -> Value {
-        let info = register_demo(serial, dir);
+        // Watching the folder would make the simulator mistake its own moves for outside changes.
+        let info = register_demo(serial, dir, false);
         let phone = connect(&info).await.expect("a simulated phone always opens");
         phone.refresh().await.expect("a simulated phone always has storage");
         self.add_phone(phone).describe()

@@ -102,12 +102,24 @@ enum MainMenu {
         let up = String(UnicodeScalar(NSUpArrowFunctionKey)!)
         let down = String(UnicodeScalar(NSDownArrowFunctionKey)!)
         let delete = "\u{8}"
+        /// A second shortcut for something that is already in the menu.
+        func also(_ action: Selector, _ key: String, _ modifiers: NSEvent.ModifierFlags) -> NSMenuItem {
+            let extra = item("", action, key, modifiers)
+            extra.isHidden = true
+            extra.allowsKeyEquivalentWhenHidden = true
+            return extra
+        }
         let services = menu("Services", [])
         NSApp.servicesMenu = services.submenu
 
         let sort = menu("Sort By", SortKey.allCases.map { key in
             let entry = item(key.title, #selector(Browser.changeSort))
             entry.representedObject = key.rawValue
+            // Finder's numbers. It has none for the date created.
+            if let digit = [SortKey.name: "1", .kind: "2", .modified: "5", .size: "6"][key] {
+                entry.keyEquivalent = digit
+                entry.keyEquivalentModifierMask = [.command, .option, .control]
+            }
             return entry
         })
         let window = menu("Window", [
@@ -144,6 +156,7 @@ enum MainMenu {
                 item("Open", #selector(Browser.openItem), "o"),
                 item("Open in New Tab", #selector(Browser.openInNewTab), "o", [.command, .control]),
                 item("Close Window", #selector(NSWindow.performClose), "w"),
+                item("Close All", Selector(("closeAll:")), "w", [.command, .option]),
                 nil,
                 item("Save to Mac", #selector(Browser.saveToMac), "s"),
                 item("Save to…", #selector(Browser.saveToMacAs), "s", [.command, .shift]),
@@ -156,6 +169,7 @@ enum MainMenu {
                 item("Add to Sidebar", #selector(Browser.addToSidebar), "t", [.command, .control]),
                 nil,
                 item("Delete Immediately…", #selector(Browser.deleteItems), delete),
+                item("Delete Without Asking", #selector(Browser.deleteWithoutAsking), delete, [.command, .option]),
                 item("Eject Phone", #selector(Browser.ejectPhone), "e"),
                 nil,
                 item("Find", #selector(Browser.find), "f"),
@@ -168,7 +182,9 @@ enum MainMenu {
                 item("Copy", #selector(NSText.copy(_:)), "c"),
                 item("Paste", #selector(NSText.paste), "v"),
                 item("Move Item Here", #selector(Browser.pasteMoving), "v", [.command, .option]),
+                item("Copy as Pathname", #selector(Browser.copyPath), "c", [.command, .option]),
                 item("Select All", #selector(NSResponder.selectAll), "a"),
+                item("Deselect All", #selector(Browser.deselectEverything), "a", [.command, .option]),
             ]),
             menu("View", ViewMode.allCases.map {
                 item($0.title, #selector(Browser.changeView), "\($0.rawValue + 1)", tag: $0.rawValue)
@@ -176,9 +192,16 @@ enum MainMenu {
                 nil,
                 sort,
                 nil,
+                item("Bigger Icons", #selector(Browser.biggerIcons), "+"),
+                also(#selector(Browser.biggerIcons), "=", .command),
+                item("Smaller Icons", #selector(Browser.smallerIcons), "-"),
+                nil,
+                item("Show Preview", #selector(Browser.togglePreview), "p", [.command, .shift]),
                 item("Show Path Bar", #selector(Browser.togglePathBar), "p", [.command, .option]),
                 item("Show Status Bar", #selector(Browser.toggleStatusBar), "/"),
                 item("Show Sidebar", #selector(NSSplitViewController.toggleSidebar), "s", [.command, .control]),
+                also(#selector(NSSplitViewController.toggleSidebar), "s", [.command, .option]),
+                item("Show Toolbar", #selector(NSWindow.toggleToolbarShown), "t", [.command, .option]),
                 item("Show Hidden Files", #selector(Browser.toggleHidden), ".", [.command, .shift]),
                 nil,
                 item("Refresh", #selector(Browser.refreshFolder), "r"),
@@ -189,12 +212,19 @@ enum MainMenu {
                 item("Back", #selector(Browser.goBack), "["),
                 item("Forward", #selector(Browser.goForward), "]"),
                 item("Enclosing Folder", #selector(Browser.showEnclosing), up),
+                item("Enclosing Folder in New Window", #selector(Browser.showEnclosingInNewWindow), up, [.command, .control]),
                 item("Open Selected Item", #selector(Browser.openItem), down),
                 nil,
-            ] + [("Camera", "c"), ("Screenshots", ""), ("Downloads", "l"), ("Documents", "o"), ("Pictures", ""),
-                 ("Movies", ""), ("Music", ""), ("WhatsApp", "")].map { title, key in
-                item(title, #selector(Browser.goToFavorite), key, [.command, .option])
-            }),
+                item("Phone Storage", #selector(Browser.goToStorage), "h", [.command, .shift]),
+                also(#selector(Browser.goToStorage), "c", [.command, .shift]),
+                item("Documents", #selector(Browser.goToFavorite), "o", [.command, .shift]),
+                item("Downloads", #selector(Browser.goToFavorite), "l", [.command, .option]),
+            ] + ["Camera", "Screenshots", "Pictures", "Movies", "Music", "WhatsApp"].map {
+                item($0, #selector(Browser.goToFavorite))
+            } + [
+                nil,
+                item("Go to Folder…", #selector(Browser.goToFolder), "g", [.command, .shift]),
+            ]),
             window,
             help,
         ] { main.addItem(entry) }

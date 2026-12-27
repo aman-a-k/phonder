@@ -13,6 +13,13 @@ struct DraggedItem {
     let name: String
     let isFolder: Bool
 
+    init(key: Node.Key, parent: Node.Key?, name: String, isFolder: Bool) {
+        self.key = key
+        self.parent = parent
+        self.name = name
+        self.isFolder = isFolder
+    }
+
     @MainActor
     init(_ node: Node) {
         key = node.key
@@ -174,6 +181,7 @@ enum Drop {
         if !items.isEmpty {
             Task {
                 let added = await FileActions.relocate(items, to: folder, copy: copy)
+                if !copy { (browser ?? Browser.front)?.canUndoMove(of: items, now: added, in: folder) }
                 await browser?.reveal(added, in: folder)
             }
             return true
