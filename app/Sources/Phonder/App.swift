@@ -152,7 +152,7 @@ enum MainMenu {
                 item("Get Info", #selector(Browser.getInfo), "i"),
                 item("Rename", #selector(Browser.renameItem), "", []),
                 item("Duplicate", #selector(Browser.duplicateItems), "d"),
-                item("Quick Look", #selector(Browser.quickLook), "y"),
+                item("Quick Look", #selector(Browser.previewItems), "y"),
                 item("Add to Sidebar", #selector(Browser.addToSidebar), "t", [.command, .control]),
                 nil,
                 item("Delete Immediately…", #selector(Browser.deleteItems), delete),

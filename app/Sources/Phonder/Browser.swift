@@ -514,7 +514,7 @@ final class Browser: NSWindowController, NSWindowDelegate, NSMenuItemValidation,
         nodes.prefix(10).forEach(InfoWindow.show)
     }
 
-    @objc func quickLook(_ sender: Any?) { QuickLook.shared.toggle(selected, in: self) }
+    @objc func previewItems(_ sender: Any?) { QuickLook.shared.toggle(selected, in: self) }
 
     @objc func addToSidebar(_ sender: Any?) {
         for node in selected.isEmpty ? [folder].compactMap({ $0 }) : selected where node.isFolder {
@@ -609,7 +609,7 @@ final class Browser: NSWindowController, NSWindowDelegate, NSMenuItemValidation,
             return writable && NSPasteboard.general.availableType(from: [.phoneItem]) != nil
         case #selector(renameItem): return nodes.count == 1
         case #selector(openInNewTab): return nodes.contains(where: \.isFolder)
-        case #selector(quickLook): return nodes.contains { !$0.isFolder }
+        case #selector(previewItems): return nodes.contains { !$0.isFolder }
         case #selector(openItem), #selector(duplicateItems), #selector(deleteItems), #selector(saveToMac),
              #selector(saveToMacAs), #selector(copy(_:)):
             return !nodes.isEmpty
@@ -653,7 +653,7 @@ final class Browser: NSWindowController, NSWindowDelegate, NSMenuItemValidation,
         add("Get Info", #selector(getInfo))
         if nodes.count == 1 { add("Rename", #selector(renameItem)) }
         add("Duplicate", #selector(duplicateItems))
-        add("Quick Look", #selector(quickLook))
+        add("Quick Look", #selector(previewItems))
         menu.addItem(.separator())
         add("Copy", #selector(copy(_:)))
         if nodes.count == 1, nodes[0].isFolder { add("Add to Sidebar", #selector(addToSidebar)) }

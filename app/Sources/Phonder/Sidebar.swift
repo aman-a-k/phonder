@@ -235,11 +235,11 @@ final class ActionItem: NSMenuItem {
 
     init(_ title: String, _ run: @escaping () -> Void) {
         self.run = run
-        super.init(title: title, action: #selector(perform), keyEquivalent: "")
+        super.init(title: title, action: #selector(chosen), keyEquivalent: "")
         target = self
     }
 
     required init(coder: NSCoder) { fatalError("not used") }
 
-    @objc private func perform() { run() }
+    @objc private func chosen() { run() }
 }
