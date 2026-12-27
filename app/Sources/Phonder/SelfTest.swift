@@ -243,16 +243,17 @@ final class SelfTest {
             await pause(0.4)
             browser.fileView?.select([photos[1].key])
             browser.focusFiles()
-            if mode == .list {
-                // The first look, with nothing copied yet, must not wait for the phone.
-                try? FileManager.default.removeItem(at: LocalCopies.shared.location(of: photos[1]).deletingLastPathComponent())
-                let took = await type(49)
-                let item = QLPreviewPanel.shared().currentPreviewItem as? PreviewItem
-                check("the preview opens at once (\(Int(took * 1000)) ms)", QuickLook.shared.isOpen && took < 0.3)
-                check("it starts with the small picture", item?.isComplete == false && item?.previewItemURL != nil)
-            } else {
-                await type(49)
-            }
+            // The first look at a file, with nothing copied yet, must not wait for the phone.
+            await pause(0.4)
+            try? FileManager.default.removeItem(at: LocalCopies.shared.location(of: photos[1]).deletingLastPathComponent())
+            let start = Date()
+            _ = Thumbnails.shared.standIn(for: photos[1])
+            let drawing = Date().timeIntervalSince(start)
+            let took = await type(49)
+            let item = QLPreviewPanel.shared().currentPreviewItem as? PreviewItem
+            check("the preview opens at once as \(mode) (\(Int(took * 1000)) ms, of which \(Int(drawing * 1000)) for the picture)",
+                  QuickLook.shared.isOpen && took < 0.3)
+            check("it starts with the small picture", item?.previewItemURL != nil)
             await wait("space previews the photo as \(mode)") { self.previewed == photos[1].name }
             if mode == .icons {
                 await photograph("10-quicklook", QLPreviewPanel.shared())

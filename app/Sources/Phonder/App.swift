@@ -26,6 +26,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         PhoneStore.shared.start(demo: environment["PHONDER_DEMO"])
         let browser = Browser.openWindow()
         NSApp.activate(ignoringOtherApps: true)
+        QuickLook.shared.warmUp()
         if let report = environment["PHONDER_SELFTEST"] {
             Task { await SelfTest(browser, output: URL(fileURLWithPath: report, isDirectory: true)).run() }
         }

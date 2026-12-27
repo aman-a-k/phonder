@@ -183,6 +183,11 @@ final class QuickLook: NSObject, QLPreviewPanelDataSource, QLPreviewPanelDelegat
 
     var isOpen: Bool { QLPreviewPanel.sharedPreviewPanelExists() && QLPreviewPanel.shared().isVisible }
 
+    /// Creating the panel takes a moment, so it is done before the first press of the space bar.
+    func warmUp() {
+        Timer.scheduledTimer(withTimeInterval: 1, repeats: false) { _ in _ = QLPreviewPanel.shared() }
+    }
+
     func toggle(_ nodes: [Node], in browser: Browser) {
         if isOpen {
             QLPreviewPanel.shared().orderOut(nil)
@@ -261,6 +266,7 @@ final class QuickLook: NSObject, QLPreviewPanelDataSource, QLPreviewPanelDelegat
         panel.delegate = self
         guard self.browser !== browser else { return }
         self.browser = browser
+        guard isOpen else { return }
         load(browser.selected, open: false)
     }
 

@@ -50,7 +50,10 @@ jobs:
           /tmp/venv/bin/pip install --quiet pillow numpy piexif
           /tmp/venv/bin/python scripts/demo.py /tmp/demo
           PHONDER_DEMO=/tmp/demo PHONDER_SELFTEST="$PWD/pictures" \
-            perl -e 'alarm 300; exec @ARGV' dist/Phonder.app/Contents/MacOS/Phonder
+            perl -e 'alarm 300; exec @ARGV' dist/Phonder.app/Contents/MacOS/Phonder || failed=1
+          log show --last 3m --info --debug --style compact \
+            --predicate 'process == "Phonder" AND subsystem CONTAINS[c] "quicklook"' | cut -c1-260 | tail -300 > pictures/quicklook.txt || true
+          exit "${failed:-0}"
       - name: Keep the pictures on their own branch
         if: always() && github.ref == 'refs/heads/main'
         run: |
