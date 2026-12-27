@@ -183,6 +183,7 @@ final class QuickLook: NSObject, QLPreviewPanelDataSource, QLPreviewPanelDelegat
 
     var isOpen: Bool { QLPreviewPanel.sharedPreviewPanelExists() && QLPreviewPanel.shared().isVisible }
 
+    /// Kept, because closing a preview that was never in a window raises an exception.
     private var warmingUp: QLPreviewView?
 
     /// The first preview of a run is slow, because macOS loads its picture viewer then. Showing a
@@ -201,8 +202,6 @@ final class QuickLook: NSObject, QLPreviewPanelDataSource, QLPreviewPanelDelegat
                 }
             }
             try? await Task.sleep(nanoseconds: 5_000_000_000)
-            warmingUp?.close()
-            warmingUp = nil
             try? FileManager.default.removeItem(at: picture)
         }
     }
