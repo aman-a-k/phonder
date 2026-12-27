@@ -138,7 +138,8 @@ enum Deleted {
                                   button: "Empty Deleted") else { return }
         let phoneID = phone.id
         for (_, group) in Dictionary(grouping: items, by: \.key.storage) { await FileActions.delete(group) }
-        let left = await PhoneStore.shared.phone(phoneID).map(contents) ?? []
+        guard let phone = PhoneStore.shared.phone(phoneID) else { return }
+        let left = await contents(of: phone)
         for node in items where !left.contains(where: { $0.key == node.key }) { forget(node) }
     }
 }
