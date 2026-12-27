@@ -15,7 +15,7 @@ struct Suggestion: Identifiable {
     let detail: String
     let symbol: String
     let nodes: [Node]
-    var size: Int64 { nodes.reduce(0) { $0 + $1.size } }
+    @MainActor var size: Int64 { nodes.reduce(0) { $0 + $1.size } }
 }
 
 /// What takes up space on one phone.
