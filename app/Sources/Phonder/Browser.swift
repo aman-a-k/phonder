@@ -271,7 +271,7 @@ final class Browser: NSWindowController, NSWindowDelegate, NSMenuItemValidation,
         content.setMessage(shownItems.isEmpty && mode != .columns ? .text("This folder is empty.") : nil)
     }
 
-    private func focusFiles() {
+    func focusFiles() {
         guard let focus = focusTarget, focus.window != nil else { return }
         window?.makeFirstResponder(focus)
     }
