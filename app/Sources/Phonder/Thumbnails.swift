@@ -1,6 +1,7 @@
 import AVFoundation
 import AppKit
 import ImageIO
+import QuickLookThumbnailing
 import UniformTypeIdentifiers
 
 /// Pictures of photos and videos, read from the phone a little at a time.
@@ -22,6 +23,8 @@ final class Thumbnails {
 
     /// Photos larger than this are read only if they carry no small preview.
     private static let wholeFileLimit: Int64 = 25_000_000
+    /// Larger documents keep their icon, since the whole file has to be read to draw the first page.
+    private static let documentLimit: Int64 = 25_000_000
     private static let headLength = 192 * 1024
     nonisolated private static let pixels = 512
 
@@ -39,7 +42,7 @@ final class Thumbnails {
     }
 
     func cached(_ node: Node) -> NSImage? {
-        guard node.isImage || node.isVideo else { return nil }
+        guard node.hasPicture else { return nil }
         return memory.object(forKey: Self.key(node) as NSString)
     }
 
@@ -81,7 +84,7 @@ final class Thumbnails {
     /// Asks for a picture. Call the returned closure when it is no longer needed, for example
     /// because its row has scrolled away.
     func request(_ node: Node, then deliver: @escaping (NSImage?) -> Void) -> () -> Void {
-        guard node.isImage || node.isVideo else { return {} }
+        guard node.hasPicture else { return {} }
         let key = Self.key(node)
         if let image = memory.object(forKey: key as NSString) {
             deliver(image)
@@ -99,7 +102,9 @@ final class Thumbnails {
 
     private func next() {
         guard !isBusy else { return }
-        while let (key, node) = queue.popLast() {
+        while !queue.isEmpty {
+            // Photos and videos first. A document has to be read completely and can take longer.
+            let (key, node) = queue.remove(at: queue.lastIndex { $0.node.isImage || $0.node.isVideo } ?? queue.count - 1)
             guard listeners[key]?.isEmpty == false else {
                 listeners[key] = nil
                 continue
@@ -120,7 +125,16 @@ final class Thumbnails {
     private func make(_ node: Node, _ key: String) async -> NSImage? {
         let file = folder.appendingPathComponent(key + ".jpg")
         if let saved = NSImage(contentsOf: file) { return saved }
-        let picture = node.isVideo ? await frame(of: node) : await photo(node)
+        let picture: CGImage?
+        if node.isVideo {
+            picture = await frame(of: node)
+        } else if node.isImage {
+            picture = await photo(node)
+        } else if node.isAudio {
+            picture = await cover(of: node)
+        } else {
+            picture = await document(node)
+        }
         guard let picture else { return nil }
         Task.detached(priority: .utility) { Self.write(picture, to: file) }
         return NSImage(cgImage: picture, size: .zero)
@@ -154,6 +168,91 @@ final class Thumbnails {
             options[kCGImageSourceCreateThumbnailFromImageAlways] = true
         }
         return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+    }
+
+    /// Album art. Only the part of the file that holds it is read.
+    private func cover(of node: Node) async -> CGImage? {
+        let loader = PhoneMediaLoader(node)
+        let limit = Task {
+            try await Task.sleep(nanoseconds: 8_000_000_000)
+            loader.asset.cancelLoading()
+        }
+        defer {
+            limit.cancel()
+            loader.stop()
+        }
+        guard let facts = try? await loader.asset.load(.commonMetadata),
+              let art = AVMetadataItem.metadataItems(from: facts, filteredByIdentifier: .commonIdentifierArtwork).first,
+              let data = try? await art.load(.dataValue) else { return nil }
+        return await Self.decode(data, onlyEmbedded: false)
+    }
+
+    /// The first page of a document.
+    private func document(_ node: Node) async -> CGImage? {
+        guard node.size <= Self.documentLimit else { return nil }
+        let copy = LocalCopies.shared.existing(node)
+        if node.isPDF {
+            var data = copy.flatMap { try? Data(contentsOf: $0) }
+            if data == nil { data = await PhoneFile.readAll(node) }
+            guard let data else { return nil }
+            return await Self.firstPage(of: data, pixels: CGFloat(Self.pixels))
+        }
+        if let copy { return await Self.drawing(of: copy) }
+        guard let data = await PhoneFile.readAll(node) else { return nil }
+        let place = FileManager.default.temporaryDirectory.appendingPathComponent("phonder-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: place) }
+        let file = place.appendingPathComponent(node.name.replacingOccurrences(of: "/", with: "_"))
+        do {
+            try FileManager.default.createDirectory(at: place, withIntermediateDirectories: true)
+            try data.write(to: file)
+        } catch {
+            return nil
+        }
+        return await Self.drawing(of: file)
+    }
+
+    private static func drawing(of file: URL) async -> CGImage? {
+        let request = QLThumbnailGenerator.Request(
+            fileAt: file, size: CGSize(width: pixels, height: pixels), scale: 1, representationTypes: .thumbnail)
+        guard let page = try? await QLThumbnailGenerator.shared.generateBestRepresentation(for: request) else { return nil }
+        let image = page.cgImage
+        return onPaper(CGSize(width: image.width, height: image.height)) { canvas, area in canvas.draw(image, in: area) }
+    }
+
+    /// Draws page 1. `nil` if the file is damaged or needs a password.
+    nonisolated static func firstPage(of data: Data, pixels: CGFloat) async -> CGImage? {
+        guard let provider = CGDataProvider(data: data as CFData), let pdf = CGPDFDocument(provider),
+              pdf.isUnlocked, let page = pdf.page(at: 1) else { return nil }
+        var size = page.getBoxRect(.cropBox).size
+        guard size.width > 0, size.height > 0 else { return nil }
+        if page.rotationAngle % 180 != 0 { size = CGSize(width: size.height, height: size.width) }
+        let scale = pixels / max(size.width, size.height)
+        let large = CGSize(width: max(1, (size.width * scale).rounded()), height: max(1, (size.height * scale).rounded()))
+        return onPaper(large) { canvas, _ in
+            canvas.saveGState()
+            canvas.scaleBy(x: scale, y: scale)
+            canvas.concatenate(page.getDrawingTransform(
+                .cropBox, rect: CGRect(origin: .zero, size: size), rotate: 0, preserveAspectRatio: true))
+            canvas.drawPDFPage(page)
+            canvas.restoreGState()
+        }
+    }
+
+    /// White, with a thin edge so that a page stands out on a white window.
+    nonisolated private static func onPaper(_ size: CGSize, draw: (CGContext, CGRect) -> Void) -> CGImage? {
+        guard let canvas = CGContext(
+            data: nil, width: Int(size.width), height: Int(size.height), bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
+        else { return nil }
+        let area = CGRect(origin: .zero, size: size)
+        canvas.setFillColor(CGColor(gray: 1, alpha: 1))
+        canvas.fill(area)
+        canvas.interpolationQuality = .high
+        draw(canvas, area)
+        let edge = max(1, max(size.width, size.height) / 256)
+        canvas.setStrokeColor(CGColor(gray: 0, alpha: 0.18))
+        canvas.stroke(area.insetBy(dx: edge / 2, dy: edge / 2), width: edge)
+        return canvas.makeImage()
     }
 
     private func frame(of node: Node) async -> CGImage? {

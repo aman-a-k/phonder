@@ -91,6 +91,31 @@ final class SelfTest {
             if let video = camera.children?.first(where: \.isVideo) {
                 await wait("draws video thumbnails", seconds: 20) { Thumbnails.shared.cached(video) != nil }
             }
+            if let downloads = await node("Download"), let college = await node("Documents/College"),
+               let documents = await node("Documents"), let music = await node("Music") {
+                browser.go(to: downloads)
+                let pages = (downloads.children ?? []).filter(\.isPDF)
+                await wait("draws PDF pages") { !pages.isEmpty && pages.allSatisfy { Thumbnails.shared.cached($0) != nil } }
+                if let ticket = pages.first(where: { $0.name.contains("pass") }),
+                   let size = Thumbnails.shared.cached(ticket)?.size {
+                    check("turns rotated PDF pages", size.width > size.height)
+                }
+                await photograph("12-downloads")
+                browser.go(to: documents)
+                let files = (documents.children ?? []).filter(\.isDocument)
+                await wait("draws the first page of documents", seconds: 25) {
+                    files.contains { $0.name.hasSuffix(".txt") && Thumbnails.shared.cached($0) != nil }
+                }
+                await photograph("13-documents")
+                browser.go(to: music)
+                await wait("draws album art") { (music.children ?? []).contains { Thumbnails.shared.cached($0) != nil } }
+                await photograph("14-music")
+                browser.go(to: college)
+                await pause(1)
+                check("damaged PDFs keep their icon", (college.children ?? []).allSatisfy { Thumbnails.shared.cached($0) == nil })
+                browser.go(to: camera)
+                await pause(0.6)
+            }
             if let first = photos.first { browser.fileView?.select([first.key]) }
             await photograph("2-icons")
             browser.setMode(.list)

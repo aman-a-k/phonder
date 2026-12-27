@@ -119,7 +119,7 @@ final class StageView: NSView {
         picture.isHidden = false
         guard let node else { return picture.clear() }
         picture.show(node)
-        guard node.isImage || node.isVideo else { return }
+        guard node.isImage || node.isVideo || node.isPDF else { return }
         loading = Task {
             // Skip items that are only passed on the way to another one.
             try? await Task.sleep(nanoseconds: 250_000_000)
@@ -131,7 +131,7 @@ final class StageView: NSView {
                 player.isHidden = false
                 picture.isHidden = true
             } else if node.size < 60_000_000, let data = await Self.contents(of: node), !Task.isCancelled,
-                      let image = await Self.decode(data), !Task.isCancelled {
+                      let image = await Self.decode(data, isPDF: node.isPDF), !Task.isCancelled {
                 picture.image = NSImage(cgImage: image, size: .zero)
             }
         }
@@ -143,7 +143,8 @@ final class StageView: NSView {
         return await PhoneFile.readAll(node)
     }
 
-    nonisolated private static func decode(_ data: Data) async -> CGImage? {
+    nonisolated private static func decode(_ data: Data, isPDF: Bool) async -> CGImage? {
+        if isPDF { return await Thumbnails.firstPage(of: data, pixels: 2400) }
         guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
         return CGImageSourceCreateThumbnailAtIndex(source, 0, [
             kCGImageSourceCreateThumbnailFromImageAlways: true,

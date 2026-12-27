@@ -65,6 +65,16 @@ final class Node: NSObject {
     var icon: NSImage { isRoot ? FileKind.storageIcon : FileKind.icon(name, isFolder: isFolder) }
     var isImage: Bool { !isFolder && type.conforms(to: .image) }
     var isVideo: Bool { !isFolder && type.conforms(to: .movie) }
+    var isAudio: Bool { !isFolder && type.conforms(to: .audio) }
+    var isPDF: Bool { !isFolder && type.conforms(to: .pdf) }
+    /// Text, Office and iWork files, whose first page macOS can draw.
+    var isDocument: Bool {
+        guard !isFolder, !type.conforms(to: .html) else { return false }
+        return [.text, .spreadsheet, .presentation].contains(where: type.conforms)
+            || ["org.openxmlformats.", "com.microsoft.", "com.apple.iwork."].contains(where: type.identifier.hasPrefix)
+    }
+    /// Whether its icon can be a picture of what is in it.
+    var hasPicture: Bool { size > 0 && (isImage || isVideo || isAudio || isPDF || isDocument) }
 
     /// How the engine refers to this item.
     var reference: JSON { ["storage": key.storage, "handle": key.handle] }

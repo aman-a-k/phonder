@@ -133,6 +133,31 @@ def main():
     for index, (name, size) in enumerate(texts.items()):
         (phone / name).write_bytes(bytes([32]) * size)
         stamp(phone / name, index * 1.7 + 0.4)
+    # Real ones, so that their pages can be drawn. "Assignment 1.pdf" stays damaged on purpose.
+    page = Image.new("RGB", (1240, 1754), "white")
+    pen = ImageDraw.Draw(page)
+    pen.rectangle([110, 120, 1130, 230], fill=(36, 96, 160))
+    for row in range(9):
+        for column in range(5):
+            box = [110 + column * 204, 290 + row * 150, 300 + column * 204, 420 + row * 150]
+            pen.rectangle(box, fill=[(226, 236, 248), (250, 236, 214), (224, 242, 228)][(row * 2 + column) % 3])
+    page.save(phone / "Download/Timetable.pdf", resolution=150)
+    ticket = Image.new("RGB", (1240, 560), (250, 250, 252))
+    pen = ImageDraw.Draw(ticket)
+    pen.rectangle([0, 0, 1240, 130], fill=(190, 40, 60))
+    for bar in range(60):
+        pen.rectangle([800 + bar * 6, 220, 800 + bar * 6 + 1 + bar * 7 % 4, 460], fill="black")
+    # Stored upright with a note to turn it, as scanners do.
+    ticket.rotate(90, expand=True).save(phone / "Download/Boarding pass.pdf", resolution=150)
+    scan = (phone / "Download/Boarding pass.pdf").read_bytes()
+    plain = b"/Resources <<\n/ProcSet [ /PDF /ImageC ]\n"
+    turned = b"/Rotate 90\n/Resources <<".ljust(len(plain) - 1) + b"\n"  # the same length keeps the file's index right
+    assert plain in scan
+    (phone / "Download/Boarding pass.pdf").write_bytes(scan.replace(plain, turned, 1))
+    (phone / "Documents/Notes.txt").write_text("Field trip\n\n" + "Bring water, sunscreen and the camera.\n" * 20)
+    shutil.copy(HERE / "song.mp3", phone / "Music/Morning raga.mp3")
+    for name in ["Download/Timetable.pdf", "Download/Boarding pass.pdf", "Documents/Notes.txt", "Music/Morning raga.mp3"]:
+        stamp(phone / name, 2)
     (root / "sdcard/Backup/contacts.vcf").write_text("BEGIN:VCARD\nEND:VCARD\n")
 
 
