@@ -1,0 +1,786 @@
+import AppKit
+import SwiftUI
+
+/// A Finder-style window.
+@MainActor
+final class Browser: NSWindowController, NSWindowDelegate, NSMenuItemValidation, NSToolbarItemValidation,
+    NSSearchFieldDelegate {
+    private struct Stop {
+        let folder: Node
+        var search: String?
+    }
+
+    private static var open: [Browser] = []
+
+    private let split = NSSplitViewController()
+    private let sidebar = SidebarViewController()
+    private let content = ContentViewController()
+    private var stop: Stop?
+    private var back: [Stop] = []
+    private var forward: [Stop] = []
+    private var results: [Node] = []
+    private var loading: Task<Void, Never>?
+    private(set) var mode = ViewMode(rawValue: UserDefaults.standard.integer(forKey: Preference.viewMode)) ?? .icons
+    private var viewPicker: NSToolbarItemGroup?
+    private var searchItem: NSSearchToolbarItem?
+
+    var folder: Node? { stop?.folder }
+    var isSearching: Bool { stop?.search != nil }
+    var phone: Phone? { folder.flatMap { PhoneStore.shared.phone($0.key.phone) } }
+    var fileView: FileView? { content.fileView }
+    var focusTarget: NSView? { fileView?.focusTarget }
+    var selected: [Node] { fileView?.selected ?? [] }
+
+    var order: Order = {
+        let defaults = UserDefaults.standard
+        return Order(key: defaults.string(forKey: Preference.sortKey).flatMap(SortKey.init) ?? .name,
+                     ascending: defaults.bool(forKey: Preference.sortAscending))
+    }() {
+        didSet {
+            guard order != oldValue else { return }
+            UserDefaults.standard.set(order.key.rawValue, forKey: Preference.sortKey)
+            UserDefaults.standard.set(order.ascending, forKey: Preference.sortAscending)
+            refreshView()
+        }
+    }
+
+    var iconSize: CGFloat = CGFloat(UserDefaults.standard.double(forKey: Preference.iconSize)) {
+        didSet {
+            UserDefaults.standard.set(Double(iconSize), forKey: Preference.iconSize)
+            (fileView as? IconsViewController)?.applySize()
+        }
+    }
+
+    // Opening windows
+
+    @discardableResult
+    static func openWindow(at folder: Node? = nil, tabbedWith other: Browser? = nil) -> Browser {
+        let browser = Browser()
+        open.append(browser)
+        if let window = browser.window, let host = other?.window {
+            host.addTabbedWindow(window, ordered: .above)
+        } else if open.count > 1, let window = browser.window, let last = open.dropLast().last?.window {
+            window.setFrameTopLeftPoint(NSPoint(x: last.frame.minX + 24, y: last.frame.maxY - 24))
+        }
+        browser.showWindow(nil)
+        if let folder { browser.go(to: folder) } else { browser.phonesChanged() }
+        return browser
+    }
+
+    static var front: Browser? { open.first { $0.window?.isMainWindow == true } ?? open.last }
+
+    private init() {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1060, height: 660),
+                              styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+                              backing: .buffered, defer: true)
+        super.init(window: window)
+        window.delegate = self
+        window.isReleasedWhenClosed = false
+        window.title = "Phonder"
+        window.minSize = NSSize(width: 640, height: 380)
+        window.tabbingIdentifier = "browser"
+        window.toolbarStyle = .unified
+        sidebar.browser = self
+        content.browser = self
+        let left = NSSplitViewItem(sidebarWithViewController: sidebar)
+        left.minimumThickness = 170
+        left.maximumThickness = 320
+        split.addSplitViewItem(left)
+        let right = NSSplitViewItem(viewController: content)
+        right.minimumThickness = 400
+        split.addSplitViewItem(right)
+        split.splitView.autosaveName = "Browser"
+        window.contentViewController = split
+        window.setContentSize(NSSize(width: 1060, height: 660))
+        window.center()
+        window.setFrameAutosaveName("Browser")
+        let toolbar = NSToolbar(identifier: "Browser")
+        toolbar.delegate = self
+        toolbar.displayMode = .iconOnly
+        toolbar.allowsUserCustomization = true
+        toolbar.autosavesConfiguration = true
+        window.toolbar = toolbar
+        content.setMode(mode)
+        sidebar.reload()
+        let center = NotificationCenter.default
+        center.addObserver(self, selector: #selector(phonesChanged), name: .phonesChanged, object: nil)
+        center.addObserver(self, selector: #selector(filesChanged), name: .filesChanged, object: nil)
+        center.addObserver(self, selector: #selector(preferencesChanged), name: .preferencesChanged, object: nil)
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    func windowWillClose(_ notification: Notification) {
+        loading?.cancel()
+        NotificationCenter.default.removeObserver(self)
+        Self.open.removeAll { $0 === self }
+    }
+
+    // Following the phones
+
+    @objc private func phonesChanged() {
+        if let stop, PhoneStore.shared.phone(stop.folder.key.phone)?.state != .ready {
+            self.stop = nil
+            loading?.cancel()
+        }
+        let store = PhoneStore.shared
+        back.removeAll { store.phone($0.folder.key.phone)?.state != .ready }
+        forward.removeAll { store.phone($0.folder.key.phone)?.state != .ready }
+        if stop == nil {
+            if let root = store.phones.first(where: { $0.state == .ready })?.roots.first {
+                go(to: root, remember: false)
+            } else {
+                showWelcome()
+            }
+        }
+        sidebar.reload()
+        updateStatus()
+    }
+
+    func showWelcome() {
+        stop = nil
+        content.showWelcome()
+        updateChrome()
+    }
+
+    @objc private func filesChanged(_ notification: Notification) {
+        guard let id = notification.object as? String, folder?.key.phone == id, !isSearching else { return }
+        reloadVisible()
+    }
+
+    @objc private func preferencesChanged() { refreshView() }
+
+    private func reloadVisible() {
+        guard let folders = fileView?.visibleFolders else { return }
+        Task {
+            for folder in folders { _ = try? await PhoneStore.shared.load(folder) }
+            refreshView()
+        }
+    }
+
+    // Going places
+
+    func go(to folder: Node, remember: Bool = true) {
+        visit(Stop(folder: folder), remember: remember)
+    }
+
+    private func visit(_ next: Stop, remember: Bool) {
+        if let stop, stop.folder.key == next.folder.key, stop.search == next.search { return refreshView() }
+        if remember, let stop {
+            back.append(stop)
+            forward = []
+        }
+        stop = next
+        loading?.cancel()
+        results = []
+        if next.search == nil { searchItem?.searchField.stringValue = "" }
+        updateChrome()
+        if next.search != nil { search() } else { list() }
+    }
+
+    private func list() {
+        guard let folder else { return }
+        content.showFiles()
+        fileView?.display(folder, items: arrange(folder.children ?? []))
+        focusFiles()
+        content.setMessage(folder.children == nil ? .loading : folder.children!.isEmpty ? .text("This folder is empty.") : nil)
+        updateStatus()
+        let wasKnown = folder.children != nil
+        loading = Task {
+            do {
+                try await PhoneStore.shared.load(folder)
+                guard !Task.isCancelled, self.folder === folder else { return }
+                if wasKnown { refreshView() } else {
+                    fileView?.display(folder, items: arrange(folder.children ?? []))
+                    showEmptiness()
+                    updateStatus()
+                }
+            } catch {
+                guard !Task.isCancelled, self.folder === folder else { return }
+                content.setMessage(.text(error.localizedDescription))
+            }
+        }
+    }
+
+    private func search() {
+        guard let stop, let text = stop.search else { return }
+        content.showFiles()
+        if mode == .columns { content.setMode(.list) }
+        fileView?.display(nil, items: [])
+        content.setMessage(.loading)
+        updateStatus()
+        let top = stop.folder
+        loading = Task {
+            do {
+                try await Engine.shared.call(
+                    "search", ["phone": top.key.phone, "storage": top.key.storage, "folder": top.key.handle, "text": text]
+                ) { [weak self] message in
+                    guard let self, self.stop?.search == text, let found = message["found"] as? JSON else { return }
+                    let parent = found.list("path").reduce(top) { above, step in
+                        let node = Node(key: .init(phone: top.key.phone, storage: top.key.storage, handle: step.id("handle")),
+                                        name: step.text("name"), isFolder: true, parent: above)
+                        return node
+                    }
+                    self.results += found.list("items").map { Node($0, in: parent) }
+                    self.content.setMessage(nil)
+                    self.refreshView()
+                }
+                guard !Task.isCancelled else { return }
+                if results.isEmpty { content.setMessage(.text("No results for “\(text)”")) }
+            } catch {
+                guard !Task.isCancelled else { return }
+                content.setMessage(.text(error.localizedDescription))
+            }
+            loading = nil
+            updateStatus()
+        }
+    }
+
+    /// Column view moves to another folder by itself. This follows along.
+    func adopt(_ folder: Node) {
+        guard let stop, stop.search == nil, stop.folder.key != folder.key else { return }
+        self.stop = Stop(folder: folder)
+        content.setMessage(nil)
+        updateChrome()
+    }
+
+    func arrange(_ nodes: [Node]) -> [Node] {
+        let shown = Preference.flag(Preference.showHidden) ? nodes : nodes.filter { !$0.isHidden }
+        return order.sort(shown, foldersFirst: Preference.flag(Preference.foldersFirst))
+    }
+
+    private var shownItems: [Node] { arrange(isSearching ? results : folder?.children ?? []) }
+
+    /// For the self-test.
+    var shownCount: Int { shownItems.count }
+
+    private func refreshView() {
+        fileView?.refresh(items: shownItems)
+        if !isSearching { showEmptiness() }
+        updateStatus()
+    }
+
+    private func showEmptiness() {
+        guard let folder, folder.children != nil else { return }
+        content.setMessage(shownItems.isEmpty && mode != .columns ? .text("This folder is empty.") : nil)
+    }
+
+    private func focusFiles() {
+        guard let focus = focusTarget, focus.window != nil else { return }
+        window?.makeFirstResponder(focus)
+    }
+
+    /// Selects items that were just added, if their folder is still on screen.
+    func reveal(_ handles: [UInt64], in folder: Node, rename: Bool = false) async {
+        guard !handles.isEmpty, (try? await PhoneStore.shared.load(folder)) != nil else { return }
+        guard fileView?.visibleFolders.contains(where: { $0.key == folder.key }) == true else { return }
+        refreshView()
+        let new = (folder.children ?? []).filter { handles.contains($0.key.handle) }
+        fileView?.select(Set(new.map(\.key)))
+        if rename, let first = new.first { fileView?.beginRename(first) }
+    }
+
+    // Window furniture
+
+    private func updateChrome() {
+        guard let window else { return }
+        if let stop {
+            window.title = stop.search == nil ? stop.folder.name : "Searching “\(stop.folder.name)”"
+        } else {
+            window.title = "Phonder"
+        }
+        sidebar.highlight()
+        content.path.show(folder?.trail ?? [], phone: phone)
+        updateStatus()
+        window.toolbar?.validateVisibleItems()
+    }
+
+    func updateStatus() {
+        guard folder != nil else { return content.status.show("", sizeSlider: false) }
+        let items = shownItems
+        let chosen = selected
+        var text = chosen.isEmpty
+            ? Show.count(items.count, "item")
+            : "\(chosen.count.formatted()) of \(items.count.formatted()) selected"
+        if mode == .columns, !chosen.isEmpty { text = "\(Show.count(chosen.count, "item")) selected" }
+        let bytes = chosen.filter { !$0.isFolder }.reduce(0) { $0 + $1.size }
+        if bytes > 0 { text += " (\(Show.size(bytes)))" }
+        if isSearching, loading != nil { text = "Searching… " + text }
+        if let storage = folder.flatMap({ phone?.storage($0.key.storage) }) { text += ", \(Show.size(storage.free)) available" }
+        content.status.show(text, sizeSlider: mode == .icons)
+    }
+
+    func selectionChanged() {
+        updateStatus()
+        QuickLook.shared.selectionChanged(selected, in: self)
+        window?.toolbar?.validateVisibleItems()
+        if mode != .columns, !isSearching {
+            let one = selected.count == 1 ? selected[0] : nil
+            content.path.show(one?.trail ?? folder?.trail ?? [], phone: phone)
+        } else if isSearching, let one = selected.first {
+            content.path.show(one.trail, phone: phone)
+        }
+    }
+
+    func setMode(_ new: ViewMode) {
+        guard new != mode else { return }
+        let kept = Set(selected.map(\.key))
+        mode = new
+        UserDefaults.standard.set(new.rawValue, forKey: Preference.viewMode)
+        content.setMode(isSearching && new == .columns ? .list : new)
+        viewPicker?.selectedIndex = new.rawValue
+        guard folder != nil else { return }
+        content.showFiles()
+        fileView?.display(isSearching ? nil : folder, items: shownItems)
+        if !kept.isEmpty { fileView?.select(kept) }
+        focusFiles()
+        showEmptiness()
+        updateStatus()
+    }
+
+    // Keys
+
+    /// Keys that work the same in every view. Returns whether the key was used.
+    func handleKey(_ event: NSEvent) -> Bool {
+        guard event.modifierFlags.intersection([.command, .control, .option]).isEmpty else { return false }
+        switch event.keyCode {
+        case 49: // space
+            QuickLook.shared.toggle(selected, in: self)
+        case 36, 76: // return, enter
+            guard selected.count == 1 else { return true }
+            renameItem(nil)
+        default:
+            return false
+        }
+        return true
+    }
+
+    // Commands
+
+    func openSelection() {
+        let nodes = selected
+        if nodes.count == 1, nodes[0].isFolder { return go(to: nodes[0]) }
+        for folder in nodes.filter(\.isFolder).prefix(8) { Browser.openWindow(at: folder, tabbedWith: self) }
+        Opener.shared.open(nodes)
+    }
+
+    func rename(_ node: Node, to name: String) {
+        Task {
+            _ = await FileActions.rename(node, to: name)
+            if let parent = node.parent { _ = try? await PhoneStore.shared.load(parent) }
+            refreshView()
+        }
+    }
+
+    private var destination: Node? { isSearching ? nil : fileView?.activeFolder }
+
+    @objc func openItem(_ sender: Any?) { openSelection() }
+
+    @objc func openInNewTab(_ sender: Any?) {
+        for folder in selected.filter(\.isFolder) { Browser.openWindow(at: folder, tabbedWith: self) }
+    }
+
+    @objc func showEnclosing(_ sender: Any?) {
+        if isSearching, let one = selected.first, let parent = one.parent {
+            go(to: parent)
+            Task { await reveal([one.key.handle], in: parent) }
+        } else if let folder, let parent = folder.parent {
+            go(to: parent)
+            Task { await reveal([folder.key.handle], in: parent) }
+        }
+    }
+
+    @objc func goBack(_ sender: Any?) {
+        guard let last = back.popLast() else { return }
+        if let stop { forward.append(stop) }
+        travel(last)
+    }
+
+    @objc func goForward(_ sender: Any?) {
+        guard let next = forward.popLast() else { return }
+        if let stop { back.append(stop) }
+        travel(next)
+    }
+
+    private func travel(_ next: Stop) {
+        searchItem?.searchField.stringValue = next.search ?? ""
+        if next.search == nil, mode == .columns { content.setMode(.columns) }
+        visit(next, remember: false)
+    }
+
+    @objc func goToFavorite(_ sender: NSMenuItem) {
+        guard let phone = phone ?? PhoneStore.shared.phones.first,
+              let favorite = phone.favorites.first(where: { $0.title == sender.title }) else { return }
+        go(to: favorite.node)
+    }
+
+    @objc func newFolder(_ sender: Any?) {
+        guard let folder = destination else { return }
+        Task {
+            guard let handle = await FileActions.newFolder(in: folder) else { return }
+            await reveal([handle], in: folder, rename: true)
+        }
+    }
+
+    @objc func renameItem(_ sender: Any?) {
+        guard selected.count == 1, let node = selected.first, !node.isRoot else { return }
+        fileView?.beginRename(node)
+    }
+
+    @objc func duplicateItems(_ sender: Any?) {
+        guard let folder = selected.first?.parent else { return }
+        let items = selected.map(DraggedItem.init)
+        Task { await reveal(await FileActions.duplicate(items, in: folder), in: folder) }
+    }
+
+    @objc func deleteItems(_ sender: Any?) {
+        let nodes = selected
+        guard !nodes.isEmpty, FileActions.confirmDelete(nodes) else { return }
+        Task {
+            await FileActions.delete(nodes)
+            let gone = Set(nodes.map(\.key))
+            results.removeAll { gone.contains($0.key) }
+            if !isSearching { reloadVisible() } else { refreshView() }
+        }
+    }
+
+    @objc func saveToMac(_ sender: Any?) {
+        let nodes = selected
+        Task {
+            let saved = await FileActions.save(nodes, to: Preference.destination)
+            if !saved.isEmpty { NSWorkspace.shared.activateFileViewerSelecting(saved) }
+        }
+    }
+
+    @objc func saveToMacAs(_ sender: Any?) {
+        let nodes = selected
+        guard !nodes.isEmpty, let window else { return }
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.prompt = "Copy Here"
+        panel.message = "Choose where to put \(nodes.count == 1 ? "“\(nodes[0].name)”" : Show.count(nodes.count, "item"))."
+        panel.directoryURL = Preference.destination
+        panel.beginSheetModal(for: window) { answer in
+            guard answer == .OK, let url = panel.url else { return }
+            Task {
+                let saved = await FileActions.save(nodes, to: url)
+                if !saved.isEmpty { NSWorkspace.shared.activateFileViewerSelecting(saved) }
+            }
+        }
+    }
+
+    @objc func addFromMac(_ sender: Any?) {
+        guard let folder = destination, let window else { return }
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = true
+        panel.allowsMultipleSelection = true
+        panel.prompt = "Copy to Phone"
+        panel.message = "Choose files and folders to copy to “\(folder.name)”."
+        panel.beginSheetModal(for: window) { [weak self] answer in
+            guard answer == .OK else { return }
+            let urls = panel.urls
+            Task { await self?.reveal(await FileActions.add(urls, to: folder), in: folder) }
+        }
+    }
+
+    @objc func copy(_ sender: Any?) {
+        let nodes = selected
+        guard !nodes.isEmpty else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.writeObjects(nodes.map { node in
+            let item = NSPasteboardItem()
+            item.setPropertyList(DraggedItem(node).plist, forType: .phoneItem)
+            item.setString(node.name, forType: .string)
+            return item
+        })
+    }
+
+    @objc func paste(_ sender: Any?) {
+        guard let folder = destination else { return }
+        Drop.take(.general, into: folder, copy: true, browser: self)
+    }
+
+    /// Finder's Option-Command-V.
+    @objc func pasteMoving(_ sender: Any?) {
+        guard let folder = destination else { return }
+        Drop.take(.general, into: folder, copy: false, browser: self)
+    }
+
+    @objc func getInfo(_ sender: Any?) {
+        let nodes = selected.isEmpty ? [folder].compactMap { $0 } : selected
+        nodes.prefix(10).forEach(InfoWindow.show)
+    }
+
+    @objc func quickLook(_ sender: Any?) { QuickLook.shared.toggle(selected, in: self) }
+
+    @objc func addToSidebar(_ sender: Any?) {
+        for node in selected.isEmpty ? [folder].compactMap({ $0 }) : selected where node.isFolder {
+            PhoneStore.shared.addFavorite(node)
+        }
+    }
+
+    @objc func refreshFolder(_ sender: Any?) {
+        guard !isSearching else { return search() }
+        reloadVisible()
+        if let phone { Task { await PhoneStore.shared.refreshStorages(phone.id) } }
+    }
+
+    @objc func ejectPhone(_ sender: Any?) {
+        if let phone { PhoneStore.shared.eject(phone) }
+    }
+
+    @objc func changeView(_ sender: Any?) {
+        let index = (sender as? NSToolbarItemGroup)?.selectedIndex ?? (sender as? NSMenuItem)?.tag ?? 0
+        if let mode = ViewMode(rawValue: index) { setMode(mode) }
+    }
+
+    @objc func changeSort(_ sender: NSMenuItem) {
+        guard let key = (sender.representedObject as? String).flatMap(SortKey.init) else { return }
+        order = Order(key: key, ascending: key == order.key ? !order.ascending : key.startsAscending)
+    }
+
+    private func flip(_ key: String) {
+        UserDefaults.standard.set(!Preference.flag(key), forKey: key)
+        NotificationCenter.default.post(name: .preferencesChanged, object: nil)
+    }
+
+    @objc func toggleHidden(_ sender: Any?) { flip(Preference.showHidden) }
+
+    @objc func togglePathBar(_ sender: Any?) {
+        flip(Preference.showPathBar)
+        content.updateBars()
+    }
+
+    @objc func toggleStatusBar(_ sender: Any?) {
+        flip(Preference.showStatusBar)
+        content.updateBars()
+    }
+
+    @objc func find(_ sender: Any?) { searchItem?.beginSearchInteraction() }
+
+    override func newWindowForTab(_ sender: Any?) { Browser.openWindow(at: folder, tabbedWith: self) }
+
+    @objc func showTransfers(_ sender: Any?) { TransferCenter.shared.showWindow() }
+
+    @objc func searchChanged(_ sender: NSSearchField) {
+        let text = sender.stringValue.trimmingCharacters(in: .whitespaces)
+        guard let stop else { return }
+        if text.isEmpty {
+            guard stop.search != nil else { return }
+            content.setMode(mode)
+            // Leaving a search isn't a step in the history.
+            if let last = back.last, last.folder.key == stop.folder.key, last.search == nil { back.removeLast() }
+            visit(Stop(folder: stop.folder), remember: false)
+        } else {
+            visit(Stop(folder: stop.folder, search: text), remember: stop.search == nil)
+        }
+    }
+
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        switch item.action {
+        case #selector(changeView): item.state = item.tag == mode.rawValue ? .on : .off
+        case #selector(changeSort): item.state = item.representedObject as? String == order.key.rawValue ? .on : .off
+        case #selector(toggleHidden): item.title = Preference.flag(Preference.showHidden) ? "Hide Hidden Files" : "Show Hidden Files"
+        case #selector(togglePathBar): item.title = Preference.flag(Preference.showPathBar) ? "Hide Path Bar" : "Show Path Bar"
+        case #selector(toggleStatusBar): item.title = Preference.flag(Preference.showStatusBar) ? "Hide Status Bar" : "Show Status Bar"
+        case #selector(goToFavorite):
+            return (phone ?? PhoneStore.shared.phones.first)?.favorites.contains { $0.title == item.title } ?? false
+        default: break
+        }
+        return can(item.action)
+    }
+
+    func validateToolbarItem(_ item: NSToolbarItem) -> Bool { can(item.action) }
+
+    private func can(_ action: Selector?) -> Bool {
+        let nodes = selected
+        let writable = destination.map(Drop.isWritable) ?? false
+        switch action {
+        case #selector(goBack): return !back.isEmpty
+        case #selector(goForward): return !forward.isEmpty
+        case #selector(showEnclosing): return isSearching ? !nodes.isEmpty : folder?.parent != nil
+        case #selector(newFolder), #selector(addFromMac): return writable
+        case #selector(paste):
+            return writable && NSPasteboard.general.availableType(from: Drop.types) != nil
+        case #selector(pasteMoving):
+            return writable && NSPasteboard.general.availableType(from: [.phoneItem]) != nil
+        case #selector(renameItem): return nodes.count == 1
+        case #selector(openInNewTab): return nodes.contains(where: \.isFolder)
+        case #selector(quickLook): return nodes.contains { !$0.isFolder }
+        case #selector(openItem), #selector(duplicateItems), #selector(deleteItems), #selector(saveToMac),
+             #selector(saveToMacAs), #selector(copy(_:)):
+            return !nodes.isEmpty
+        case #selector(getInfo), #selector(refreshFolder), #selector(ejectPhone), #selector(addToSidebar), #selector(find):
+            return folder != nil
+        default: return true
+        }
+    }
+
+    // Menus
+
+    func contextMenu() -> NSMenu {
+        let menu = NSMenu()
+        func add(_ title: String, _ action: Selector) {
+            let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+            item.target = self
+            menu.addItem(item)
+        }
+        let nodes = selected
+        if nodes.isEmpty {
+            add("New Folder", #selector(newFolder))
+            add("Copy Files from Mac…", #selector(addFromMac))
+            menu.addItem(.separator())
+            add("Paste", #selector(paste))
+            menu.addItem(.separator())
+            add("Get Info", #selector(getInfo))
+            menu.addItem(.separator())
+            let sort = NSMenuItem(title: "Sort By", action: nil, keyEquivalent: "")
+            sort.submenu = sortMenu()
+            menu.addItem(sort)
+            return menu
+        }
+        add("Open", #selector(openItem))
+        if nodes.contains(where: \.isFolder) { add("Open in New Tab", #selector(openInNewTab)) }
+        if nodes.count == 1, !nodes[0].isFolder { menu.addItem(openWith(nodes[0])) }
+        if isSearching { add("Show in Enclosing Folder", #selector(showEnclosing)) }
+        menu.addItem(.separator())
+        add("Save to “\(FileManager.default.displayName(atPath: Preference.destination.path))”", #selector(saveToMac))
+        add("Save to…", #selector(saveToMacAs))
+        menu.addItem(.separator())
+        add("Get Info", #selector(getInfo))
+        if nodes.count == 1 { add("Rename", #selector(renameItem)) }
+        add("Duplicate", #selector(duplicateItems))
+        add("Quick Look", #selector(quickLook))
+        menu.addItem(.separator())
+        add("Copy", #selector(copy(_:)))
+        if nodes.count == 1, nodes[0].isFolder { add("Add to Sidebar", #selector(addToSidebar)) }
+        menu.addItem(.separator())
+        add("Delete Immediately…", #selector(deleteItems))
+        return menu
+    }
+
+    private func openWith(_ node: Node) -> NSMenuItem {
+        let item = NSMenuItem(title: "Open With", action: nil, keyEquivalent: "")
+        let menu = NSMenu()
+        for app in NSWorkspace.shared.urlsForApplications(toOpen: node.type).prefix(12) {
+            let name = FileManager.default.displayName(atPath: app.path)
+            let entry = ActionItem(name) { Opener.shared.open([node], with: app) }
+            let icon = NSWorkspace.shared.icon(forFile: app.path)
+            icon.size = NSSize(width: 16, height: 16)
+            entry.image = icon
+            menu.addItem(entry)
+        }
+        if menu.items.isEmpty {
+            let none = NSMenuItem(title: "No Apps", action: nil, keyEquivalent: "")
+            menu.addItem(none)
+        }
+        item.submenu = menu
+        return item
+    }
+
+    private func sortMenu() -> NSMenu {
+        let menu = NSMenu()
+        for key in SortKey.allCases {
+            let item = NSMenuItem(title: key.title, action: #selector(changeSort), keyEquivalent: "")
+            item.representedObject = key.rawValue
+            item.target = self
+            menu.addItem(item)
+        }
+        return menu
+    }
+}
+
+// Toolbar
+
+private extension NSToolbarItem.Identifier {
+    static let history = Self("history")
+    static let views = Self("views")
+    static let sort = Self("sort")
+    static let newFolder = Self("newFolder")
+    static let save = Self("save")
+    static let delete = Self("delete")
+    static let search = Self("search")
+}
+
+extension Browser: NSToolbarDelegate {
+    func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+        [.toggleSidebar, .sidebarTrackingSeparator, .history, .flexibleSpace, .views, .sort, .space,
+         .save, .newFolder, .delete, .space, .search]
+    }
+
+    func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+        toolbarDefaultItemIdentifiers(toolbar)
+    }
+
+    func toolbar(
+        _ toolbar: NSToolbar, itemForItemIdentifier id: NSToolbarItem.Identifier, willBeInsertedIntoToolbar: Bool
+    ) -> NSToolbarItem? {
+        func image(_ symbol: String, _ label: String) -> NSImage {
+            NSImage(systemSymbolName: symbol, accessibilityDescription: label) ?? NSImage()
+        }
+        func button(_ label: String, _ symbol: String, _ action: Selector, tip: String? = nil) -> NSToolbarItem {
+            let item = NSToolbarItem(itemIdentifier: id)
+            item.label = label
+            item.toolTip = tip ?? label
+            item.image = image(symbol, label)
+            item.isBordered = true
+            item.target = self
+            item.action = action
+            return item
+        }
+        switch id {
+        case .history:
+            let group = NSToolbarItemGroup(itemIdentifier: id)
+            let back = NSToolbarItem(itemIdentifier: .init("back"))
+            let forward = NSToolbarItem(itemIdentifier: .init("forward"))
+            for (item, label, symbol, action) in [
+                (back, "Back", "chevron.left", #selector(goBack)),
+                (forward, "Forward", "chevron.right", #selector(goForward)),
+            ] {
+                item.label = label
+                item.toolTip = label
+                item.image = image(symbol, label)
+                item.isBordered = true
+                item.target = self
+                item.action = action
+            }
+            group.subitems = [back, forward]
+            group.label = "Back/Forward"
+            group.isNavigational = true
+            return group
+        case .views:
+            let group = NSToolbarItemGroup(
+                itemIdentifier: id, images: ViewMode.allCases.map { image($0.symbol, $0.title) },
+                selectionMode: .selectOne, labels: ViewMode.allCases.map(\.title),
+                target: self, action: #selector(changeView))
+            group.label = "View"
+            group.toolTip = "Change how items are shown"
+            group.selectedIndex = mode.rawValue
+            viewPicker = group
+            return group
+        case .sort:
+            let item = NSMenuToolbarItem(itemIdentifier: id)
+            item.label = "Sort"
+            item.toolTip = "Change how items are sorted"
+            item.image = image("arrow.up.arrow.down", "Sort")
+            item.menu = sortMenu()
+            return item
+        case .newFolder: return button("New Folder", "folder.badge.plus", #selector(newFolder))
+        case .save:
+            return button("Save to Mac", "square.and.arrow.down", #selector(saveToMac), tip: "Copy the selected items to this Mac")
+        case .delete: return button("Delete", "trash", #selector(deleteItems), tip: "Delete the selected items from the phone")
+        case .search:
+            let item = NSSearchToolbarItem(itemIdentifier: id)
+            item.searchField.target = self
+            item.searchField.action = #selector(searchChanged)
+            item.searchField.sendsWholeSearchString = false
+            item.searchField.placeholderString = "Search"
+            searchItem = item
+            return item
+        default: return nil
+        }
+    }
+}

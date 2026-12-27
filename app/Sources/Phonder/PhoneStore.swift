@@ -1,0 +1,253 @@
+import AppKit
+
+struct StorageInfo {
+    let id: UInt64
+    let name: String
+    let capacity: Int64
+    let free: Int64
+    let writable: Bool
+    let removable: Bool
+}
+
+@MainActor
+final class Phone {
+    enum State: Equatable {
+        case ready
+        /// Connected, but locked or still asking the person to allow access.
+        case locked
+        case inUse(by: String?)
+        case failed(String)
+    }
+
+    let id: String
+    var name = "Android phone"
+    var maker = ""
+    var model = ""
+    var version = ""
+    var speed: String?
+    var state: State = .locked
+    var storages: [StorageInfo] = []
+    var roots: [Node] = []
+    var favorites: [Favorite] = []
+    var isEjecting = false
+
+    init(id: String) { self.id = id }
+
+    func storage(_ id: UInt64) -> StorageInfo? { storages.first { $0.id == id } }
+}
+
+@MainActor
+struct Favorite {
+    let title: String
+    let symbol: String
+    let node: Node
+    /// Set for folders the person added, which they can also remove.
+    var path: String?
+}
+
+extension Notification.Name {
+    /// A phone came, went, or changed state.
+    static let phonesChanged = Notification.Name("phonesChanged")
+    /// Files changed on a phone. The object is the phone's id.
+    static let filesChanged = Notification.Name("filesChanged")
+}
+
+/// Knows which phones are connected and what has been listed on them so far.
+@MainActor
+final class PhoneStore {
+    static let shared = PhoneStore()
+
+    private(set) var phones: [Phone] = []
+    /// Makers of phones that are plugged in but set to charge only.
+    private(set) var charging: [String] = []
+    private var changeTimers: [String: Task<Void, Never>] = [:]
+
+    func start(demo: String?) {
+        Engine.shared.onEvent = { [weak self] in self?.handle($0) }
+        Engine.shared.start(demo: demo)
+    }
+
+    func phone(_ id: String) -> Phone? { phones.first { $0.id == id } }
+
+    private func handle(_ event: JSON) {
+        switch event.text("event") {
+        case "charging":
+            charging = event["makers"] as? [String] ?? []
+            announce()
+        case "phone":
+            apply(event["phone"] as? JSON ?? [:])
+        case "blocked":
+            let json = event["phone"] as? JSON ?? [:]
+            let phone = find(json.text("id"))
+            phone.name = json.text("name")
+            phone.state = json.text("state") == "inUse"
+                ? .inUse(by: json["holder"] as? String)
+                : .failed(json.text("message"))
+            announce()
+        case "gone":
+            phones.removeAll { $0.id == event.text("phone") }
+            announce()
+        case "changed":
+            filesChanged(on: event.text("phone"))
+        default:
+            break
+        }
+    }
+
+    private func find(_ id: String) -> Phone {
+        if let known = phone(id) { return known }
+        let new = Phone(id: id)
+        phones.append(new)
+        return new
+    }
+
+    private func apply(_ json: JSON) {
+        let phone = find(json.text("id"))
+        phone.name = json.text("name")
+        phone.maker = json.text("maker")
+        phone.model = json.text("model")
+        phone.version = json.text("version")
+        phone.speed = json["speed"] as? String
+        phone.storages = json.list("storages").map {
+            StorageInfo(id: $0.id("id"), name: $0.text("name"), capacity: $0.int("capacity"),
+                        free: $0.int("free"), writable: $0.flag("writable"), removable: $0.flag("removable"))
+        }
+        phone.roots = phone.storages.map { storage in
+            phone.roots.first { $0.key.storage == storage.id }
+                ?? Node(key: .init(phone: phone.id, storage: storage.id, handle: 0),
+                        name: storage.name, isFolder: true, parent: nil)
+        }
+        let wasReady = phone.state == .ready
+        phone.state = phone.storages.isEmpty ? .locked : .ready
+        announce()
+        if phone.state == .ready, !wasReady || phone.favorites.isEmpty {
+            Task { await findFavorites(phone) }
+        }
+    }
+
+    private func announce() {
+        NotificationCenter.default.post(name: .phonesChanged, object: nil)
+    }
+
+    /// Phones report every file separately, so a burst of changes becomes one refresh.
+    func filesChanged(on phone: String) {
+        guard changeTimers[phone] == nil else { return }
+        changeTimers[phone] = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 600_000_000)
+            self?.changeTimers[phone] = nil
+            NotificationCenter.default.post(name: .filesChanged, object: phone)
+        }
+    }
+
+    /// Lists a folder. Items that were already known keep their identity, so views keep their place.
+    @discardableResult
+    func load(_ folder: Node) async throws -> [Node] {
+        let answer = try await Engine.shared.call("list", [
+            "phone": folder.key.phone, "storage": folder.key.storage, "folder": folder.key.handle,
+        ])
+        var known: [UInt64: Node] = [:]
+        for node in folder.children ?? [] { known[node.key.handle] = node }
+        let nodes = (answer.value as? [JSON] ?? []).map { json -> Node in
+            if let node = known[json.id("handle")] {
+                node.update(json)
+                return node
+            }
+            return Node(json, in: folder)
+        }
+        folder.children = nodes
+        return nodes
+    }
+
+    func refreshStorages(_ id: String) async {
+        guard let answer = try? await Engine.shared.call("storages", ["phone": id]), phone(id) != nil else { return }
+        apply(answer.json)
+    }
+
+    func eject(_ phone: Phone) {
+        guard !phone.isEjecting else { return }
+        phone.isEjecting = true
+        announce()
+        Task {
+            do {
+                try await Engine.shared.call("eject", ["phone": phone.id])
+            } catch {
+                phone.isEjecting = false
+                announce()
+            }
+        }
+    }
+
+    func reconnect(_ phone: Phone) {
+        Task { _ = try? await Engine.shared.call("connect", ["phone": phone.id]) }
+    }
+
+    // Favorites
+
+    private static let usual: [(title: String, symbol: String, paths: [String])] = [
+        ("Camera", "camera", ["DCIM/Camera", "DCIM"]),
+        ("Screenshots", "camera.viewfinder", ["Pictures/Screenshots", "DCIM/Screenshots", "Screenshots"]),
+        ("Downloads", "arrow.down.circle", ["Download"]),
+        ("Documents", "doc", ["Documents"]),
+        ("Pictures", "photo", ["Pictures"]),
+        ("Movies", "film", ["Movies"]),
+        ("Music", "music.note", ["Music"]),
+        ("Recordings", "waveform", ["Recordings", "Record", "Sounds"]),
+        ("WhatsApp", "message", ["Android/media/com.whatsapp/WhatsApp/Media", "WhatsApp/Media"]),
+    ]
+
+    private func addedKey(_ phone: Phone) -> String { "sidebar.\(phone.id)" }
+
+    func findFavorites(_ phone: Phone) async {
+        guard let root = phone.roots.first else { return }
+        var found: [Favorite] = []
+        for entry in Self.usual {
+            for path in entry.paths {
+                if let node = await resolve(path, from: root) {
+                    found.append(Favorite(title: entry.title, symbol: entry.symbol, node: node))
+                    break
+                }
+            }
+        }
+        for path in UserDefaults.standard.stringArray(forKey: addedKey(phone)) ?? [] {
+            guard let split = path.firstIndex(of: "/"), let index = Int(path[..<split]),
+                  phone.roots.indices.contains(index),
+                  let node = await resolve(String(path[path.index(after: split)...]), from: phone.roots[index])
+            else { continue }
+            found.append(Favorite(title: node.name, symbol: "folder", node: node, path: path))
+        }
+        phone.favorites = found
+        announce()
+    }
+
+    private func resolve(_ path: String, from root: Node) async -> Node? {
+        var at = root
+        for part in path.split(separator: "/") {
+            if at.children == nil { _ = try? await load(at) }
+            guard let next = at.children?.first(where: {
+                $0.isFolder && $0.name.caseInsensitiveCompare(part) == .orderedSame
+            }) else { return nil }
+            at = next
+        }
+        return at
+    }
+
+    func addFavorite(_ node: Node) {
+        guard let phone = phone(node.key.phone), !node.isRoot,
+              let index = phone.roots.firstIndex(where: { $0.key.storage == node.key.storage }),
+              !phone.favorites.contains(where: { $0.node.key == node.key }) else { return }
+        let path = "\(index)/" + node.trail.dropFirst().map(\.name).joined(separator: "/")
+        var saved = UserDefaults.standard.stringArray(forKey: addedKey(phone)) ?? []
+        saved.append(path)
+        UserDefaults.standard.set(saved, forKey: addedKey(phone))
+        phone.favorites.append(Favorite(title: node.name, symbol: "folder", node: node, path: path))
+        announce()
+    }
+
+    func removeFavorite(_ favorite: Favorite) {
+        guard let path = favorite.path, let phone = phone(favorite.node.key.phone) else { return }
+        let saved = (UserDefaults.standard.stringArray(forKey: addedKey(phone)) ?? []).filter { $0 != path }
+        UserDefaults.standard.set(saved, forKey: addedKey(phone))
+        phone.favorites.removeAll { $0.path == path }
+        announce()
+    }
+}

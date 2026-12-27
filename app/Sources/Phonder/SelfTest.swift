@@ -1,0 +1,258 @@
+import AppKit
+
+/// Drives the real app against the simulated phone, checks the results on disk, and takes pictures
+/// of every view. The build runs it with PHONDER_DEMO and PHONDER_SELFTEST set.
+@MainActor
+final class SelfTest {
+    private let browser: Browser
+    private let output: URL
+    private let phone: URL
+    private var report: [String] = []
+    private var failures = 0
+
+    init(_ browser: Browser, output: URL) {
+        self.browser = browser
+        self.output = output
+        phone = URL(fileURLWithPath: ProcessInfo.processInfo.environment["PHONDER_DEMO"] ?? "/nonexistent")
+            .appendingPathComponent("internal")
+    }
+
+    private func check(_ what: String, _ passed: Bool) {
+        report.append("\(passed ? "ok  " : "FAIL") \(what)")
+        if !passed { failures += 1 }
+        print(report.last!)
+        fflush(stdout)
+    }
+
+    private func wait(_ what: String, seconds: Double = 12, until ready: () -> Bool) async {
+        let end = Date().addingTimeInterval(seconds)
+        while !ready(), Date() < end { try? await Task.sleep(nanoseconds: 50_000_000) }
+        check(what, ready())
+    }
+
+    private func pause(_ seconds: Double) async { try? await Task.sleep(nanoseconds: UInt64(seconds * 1e9)) }
+
+    private func onPhone(_ path: String) -> Bool {
+        FileManager.default.fileExists(atPath: phone.appendingPathComponent(path).path)
+    }
+
+    private func node(_ path: String) async -> Node? {
+        guard var at = PhoneStore.shared.phones.first?.roots.first else { return nil }
+        for part in path.split(separator: "/") {
+            _ = try? await PhoneStore.shared.load(at)
+            guard let next = at.children?.first(where: { $0.name == part }) else { return nil }
+            at = next
+        }
+        _ = at.isFolder ? try? await PhoneStore.shared.load(at) : nil
+        return at
+    }
+
+    private func photograph(_ name: String, _ window: NSWindow? = nil) async {
+        await pause(1.2)
+        guard let window = window ?? browser.window else { return }
+        let task = Process()
+        task.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+        task.arguments = ["-x", "-o", "-l\(window.windowNumber)", output.appendingPathComponent("\(name).png").path]
+        try? task.run()
+        while task.isRunning { try? await Task.sleep(nanoseconds: 50_000_000) }
+        // Works without the screen recording permission, but leaves out blurred backgrounds.
+        if let view = window.contentView?.superview, let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
+            view.cacheDisplay(in: view.bounds, to: bitmap)
+            try? bitmap.representation(using: .png, properties: [:])?
+                .write(to: output.appendingPathComponent("\(name)-plain.png"))
+        }
+    }
+
+    func run() async {
+        try? FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+        Problems.log = { [weak self] in self?.report.append("     message: \($0)") }
+        UserDefaults.standard.set(true, forKey: Preference.showPathBar)
+        browser.window?.setContentSize(NSSize(width: 1100, height: 680))
+        browser.window?.center()
+        await photograph("0-welcome")
+
+        await wait("finds the phone") { PhoneStore.shared.phones.first?.state == .ready }
+        await wait("fills the sidebar") { PhoneStore.shared.phones.first?.favorites.count ?? 0 >= 5 }
+        await wait("shows the storage") { self.browser.folder?.isRoot == true && self.browser.folder?.children != nil }
+        browser.setMode(.icons)
+        await photograph("1-storage")
+
+        if let camera = await node("DCIM/Camera") {
+            browser.go(to: camera)
+            await wait("opens a folder") { self.browser.folder?.key == camera.key }
+            let photos = camera.children?.filter(\.isImage) ?? []
+            await wait("draws photo thumbnails", seconds: 30) { photos.allSatisfy { Thumbnails.shared.cached($0) != nil } }
+            if let sideways = photos.first(where: { $0.name.contains("portrait") }),
+               let size = Thumbnails.shared.cached(sideways)?.size {
+                check("turns portrait photos upright", size.height > size.width)
+            }
+            if let video = camera.children?.first(where: \.isVideo) {
+                await wait("draws video thumbnails", seconds: 20) { Thumbnails.shared.cached(video) != nil }
+            }
+            if let first = photos.first { browser.fileView?.select([first.key]) }
+            await photograph("2-icons")
+            browser.setMode(.list)
+            await photograph("3-list")
+            check("keeps the selection between views", browser.selected.count == 1)
+            browser.setMode(.columns)
+            await photograph("4-columns")
+            browser.setMode(.gallery)
+            await pause(1.5)
+            await photograph("5-gallery")
+            browser.window?.appearance = NSAppearance(named: .darkAqua)
+            browser.setMode(.icons)
+            await photograph("6-dark")
+            browser.window?.appearance = nil
+            InfoWindow.show(camera)
+            await pause(1)
+            if let info = NSApp.windows.first(where: { $0.title == "Camera Info" }) {
+                await photograph("7-info", info)
+                info.close()
+            } else {
+                check("opens Get Info", false)
+            }
+        } else {
+            check("opens a folder", false)
+        }
+
+        await editing()
+        await copying()
+        await searching()
+        await history()
+        finish()
+    }
+
+    private func editing() async {
+        guard let documents = await node("Documents") else { return check("finds Documents", false) }
+        for mode in ViewMode.allCases where mode != .gallery {
+            browser.go(to: documents)
+            browser.setMode(mode)
+            await pause(0.4)
+            browser.newFolder(nil)
+            await wait("makes a folder \(mode.title)") { self.onPhone("Documents/untitled folder") }
+            await wait("starts renaming \(mode.title)") { self.browser.window?.firstResponder is NSTextView }
+            if let editor = browser.window?.firstResponder as? NSTextView {
+                editor.string = "Made \(mode.title)"
+                editor.didChangeText()
+                browser.window?.makeFirstResponder(browser.focusTarget)
+            }
+            await wait("renames it \(mode.title)") { self.onPhone("Documents/Made \(mode.title)") }
+            await pause(1)
+            if let made = await node("Documents/Made \(mode.title)") {
+                await FileActions.delete([made])
+                check("deletes it \(mode.title)", !onPhone("Documents/Made \(mode.title)"))
+            }
+        }
+    }
+
+    private func copying() async {
+        let mac = FileManager.default.temporaryDirectory.appendingPathComponent("phonder-selftest-\(UUID().uuidString)")
+        let files = FileManager.default
+        try? files.createDirectory(at: mac.appendingPathComponent("Send me/inner"), withIntermediateDirectories: true)
+        try? Data("hello".utf8).write(to: mac.appendingPathComponent("Send me/inner/hello.txt"))
+        defer { try? files.removeItem(at: mac) }
+        guard let documents = await node("Documents"), let camera = await node("DCIM/Camera") else { return }
+
+        await FileActions.add([mac.appendingPathComponent("Send me")], to: documents)
+        check("copies a folder to the phone", onPhone("Documents/Send me/inner/hello.txt"))
+
+        let photos = Array((camera.children ?? []).filter(\.isImage).prefix(3))
+        let saved = await FileActions.save(photos, to: mac.appendingPathComponent("Saved"))
+        check("saves photos to the Mac", saved.count == 3 && saved.allSatisfy {
+            files.contentsEqual(atPath: $0.path, andPath: phone.appendingPathComponent("DCIM/Camera/\($0.lastPathComponent)").path)
+        })
+        ClashPrompt.automatic = .keepBoth
+        let again = await FileActions.save(Array(photos.prefix(1)), to: mac.appendingPathComponent("Saved"))
+        check("keeps both when a name is taken", again.first?.lastPathComponent.contains(" 2.") == true)
+
+        // What Finder does when items are dropped on it.
+        let dropped = mac.appendingPathComponent("Dropped")
+        try? files.createDirectory(at: dropped, withIntermediateDirectories: true)
+        var delivered = 0
+        for photo in photos {
+            let provider = PhoneItemProvider.make(photo)
+            let name = PromiseKeeper.shared.filePromiseProvider(provider, fileNameForType: provider.fileType)
+            PromiseKeeper.shared.filePromiseProvider(provider, writePromiseTo: dropped.appendingPathComponent(name)) {
+                if $0 == nil { delivered += 1 }
+            }
+        }
+        await wait("delivers items dragged to Finder") { delivered == photos.count }
+
+        // Copy and paste between folders, through the real pasteboard.
+        browser.setMode(.icons)
+        browser.go(to: camera)
+        await pause(0.6)
+        browser.fileView?.select([photos[0].key])
+        browser.copy(nil)
+        browser.go(to: documents)
+        await pause(0.6)
+        browser.paste(nil)
+        await wait("pastes a copy") { self.onPhone("Documents/\(photos[0].name)") }
+        await wait("selects what was pasted") { self.browser.selected.first?.name == photos[0].name }
+        browser.duplicateItems(nil)
+        let twin = (photos[0].name as NSString).deletingPathExtension + " copy.jpg"
+        await wait("duplicates") { self.onPhone("Documents/\(twin)") }
+        check("leaves the original alone", onPhone("DCIM/Camera/\(photos[0].name)"))
+
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.writeObjects([mac.appendingPathComponent("Send me/inner/hello.txt") as NSURL])
+        browser.paste(nil)
+        await wait("pastes files copied in Finder") { self.onPhone("Documents/hello.txt") }
+
+        browser.fileView?.select([photos[1].key])
+        browser.go(to: camera)
+        await pause(0.6)
+        browser.fileView?.select([photos[1].key])
+        QuickLook.shared.toggle(browser.selected, in: browser)
+        await wait("opens Quick Look") { QuickLook.shared.isOpen }
+        await pause(0.5)
+        QuickLook.shared.toggle([], in: browser)
+    }
+
+    private func searching() async {
+        guard let root = PhoneStore.shared.phones.first?.roots.first else { return }
+        browser.go(to: root)
+        let field = NSSearchField()
+        field.stringValue = "beach"
+        browser.searchChanged(field)
+        await wait("searches the phone") {
+            self.browser.fileView?.select([])
+            return self.browser.isSearching && self.browser.shownCount > 0
+        }
+        await photograph("8-search")
+        field.stringValue = ""
+        browser.searchChanged(field)
+        check("leaves the search", !browser.isSearching && browser.folder?.key == root.key)
+    }
+
+    private func history() async {
+        guard let camera = await node("DCIM/Camera"), let documents = await node("Documents") else { return }
+        browser.go(to: camera)
+        browser.go(to: documents)
+        browser.goBack(nil)
+        check("goes back", browser.folder?.key == camera.key)
+        browser.goForward(nil)
+        check("goes forward", browser.folder?.key == documents.key)
+        browser.showEnclosing(nil)
+        check("goes to the enclosing folder", browser.folder?.isRoot == true)
+
+        // A photo taken while the folder is open.
+        browser.go(to: documents)
+        await pause(1)
+        try? Data("new".utf8).write(to: phone.appendingPathComponent("Documents/arrived.txt"))
+        await wait("notices new files on the phone") { documents.children?.contains { $0.name == "arrived.txt" } == true }
+
+        if let phone = PhoneStore.shared.phones.first {
+            PhoneStore.shared.eject(phone)
+            await wait("ejects") { PhoneStore.shared.phones.isEmpty }
+            check("returns to the welcome screen", browser.folder == nil)
+        }
+    }
+
+    private func finish() {
+        report.append(failures == 0 ? "PASSED" : "FAILED \(failures)")
+        try? report.joined(separator: "\n").write(
+            to: output.appendingPathComponent("report.txt"), atomically: true, encoding: .utf8)
+        exit(failures == 0 ? 0 : 1)
+    }
+}
