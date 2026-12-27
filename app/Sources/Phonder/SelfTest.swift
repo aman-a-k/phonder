@@ -221,13 +221,12 @@ final class SelfTest {
 
     /// Presses a shortcut through the menu bar.
     private func press(_ key: String, _ modifiers: NSEvent.ModifierFlags = .command) async {
-        let event = NSEvent.keyEvent(
-            with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: ProcessInfo.processInfo.systemUptime,
-            windowNumber: browser.window?.windowNumber ?? 0, context: nil, characters: key,
-            charactersIgnoringModifiers: modifiers.contains(.shift) ? key.uppercased() : key, isARepeat: false,
-            keyCode: Self.keyCodes[key] ?? 0)
+        // Built from the physical key, so that macOS fills in the characters as it does for real typing.
+        let raw = Self.keyCodes[key].flatMap { CGEvent(keyboardEventSource: nil, virtualKey: $0, keyDown: true) }
+        raw?.flags = CGEventFlags(rawValue: UInt64(modifiers.rawValue))
+        let event = raw.flatMap(NSEvent.init(cgEvent:))
         let used = event.map { NSApp.mainMenu?.performKeyEquivalent(with: $0) ?? false } ?? false
-        if !used { check("shortcut \(modifiers.rawValue >> 17) \(key.debugDescription) is enabled", false) }
+        if !used { check("\(event.map(\.description) ?? key) is used", false) }
         await pause(0.7)
     }
 

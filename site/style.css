@@ -34,7 +34,7 @@ h2 { font-size: clamp(25px, 3vw, 33px); line-height: 1.15; letter-spacing: -.018
 .split p { color: var(--soft); }
 .keys { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); border-top: 1px solid var(--line); }
 .keys div { display: flex; align-items: center; gap: 14px; padding: 12px 0; border-bottom: 1px solid var(--line); }
-.keys dt { min-width: 126px; white-space: nowrap; }
+.keys dt { min-width: 142px; white-space: nowrap; }
 kbd {
   display: inline-block; min-width: 26px; padding: 2px 7px; text-align: center; font: 500 14px/1.4 inherit; font-family: inherit;
   background: var(--key); border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 6px; margin-right: 3px;
