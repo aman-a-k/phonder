@@ -234,12 +234,23 @@ final class QuickLook: NSObject, QLPreviewPanelDataSource, QLPreviewPanelDelegat
     }
 
     func toggle(_ nodes: [Node], in browser: Browser) {
-        if isOpen {
-            QLPreviewPanel.shared().orderOut(nil)
-            return
-        }
+        if isOpen, wantsOpen { return close() }
+        wantsOpen = true
         self.browser = browser
         load(nodes, open: true)
+    }
+
+    /// Whether the person wants the panel open, which it isn't yet or still is while it zooms.
+    private var wantsOpen = false
+
+    /// A panel that is still zooming open can ignore being closed, so this makes sure.
+    private func close(attempts: Int = 4) {
+        wantsOpen = false
+        QLPreviewPanel.shared().orderOut(nil)
+        guard attempts > 1 else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+            if !self.wantsOpen, self.isOpen { self.close(attempts: attempts - 1) }
+        }
     }
 
     /// Follows the selection while the panel is open, and otherwise gets ready for the space bar.

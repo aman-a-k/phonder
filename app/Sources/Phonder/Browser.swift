@@ -660,7 +660,7 @@ final class Browser: NSWindowController, NSWindowDelegate, NSMenuItemValidation,
         // The items leave the window right away. Any that couldn't be moved come back.
         let gone = Set(nodes.map(\.key))
         let items = nodes.map(DraggedItem.init)
-        let next = neighbour(of: gone)
+        let next = neighbour(of: nodes)
         results.removeAll { gone.contains($0.key) }
         PhoneStore.shared.startLeaving(items)
         if let next { fileView?.select([next.key]) } else { selectionChanged() }
@@ -676,10 +676,11 @@ final class Browser: NSWindowController, NSWindowDelegate, NSMenuItemValidation,
         }
     }
 
-    /// What to look at after these are gone, while a preview is open: the next item, or else the one before.
-    private func neighbour(of gone: Set<Node.Key>) -> Node? {
-        guard QuickLook.shared.isOpen || mode == .gallery else { return nil }
-        let items = shownItems
+    /// What to select after these are gone: the next item, or else the one before.
+    private func neighbour(of nodes: [Node]) -> Node? {
+        let gone = Set(nodes.map(\.key))
+        var items = isSearching ? shownItems : arrange(nodes.last?.parent?.children ?? [])
+        if mode == .icons || mode == .list { items = groupKey.split(items).flatMap(\.nodes) }
         guard let last = items.lastIndex(where: { gone.contains($0.key) }) else { return nil }
         return items[(last + 1)...].first ?? items[..<last].last { !gone.contains($0.key) }
     }
@@ -705,7 +706,7 @@ final class Browser: NSWindowController, NSWindowDelegate, NSMenuItemValidation,
     @objc func deleteImmediately(_ sender: Any?) {
         let nodes = selected
         guard !nodes.isEmpty, FileActions.confirmDelete(nodes) else { return }
-        let next = neighbour(of: Set(nodes.map(\.key)))
+        let next = neighbour(of: nodes)
         Task {
             let gone = await FileActions.delete(nodes)
             results.removeAll { gone.contains($0.key) }

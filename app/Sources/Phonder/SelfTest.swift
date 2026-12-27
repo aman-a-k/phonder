@@ -333,6 +333,27 @@ final class SelfTest {
         browser.undoManagerForTest.undo()
         await wait("⌘Z brings the photo back") { self.onPhone("DCIM/Camera/\(photos[1].name)") }
 
+        // Without the preview, in every view, and at the end of the folder.
+        await pause(1)
+        for mode in ViewMode.allCases {
+            browser.setMode(mode)
+            await pause(0.5)
+            let shown = browser.shownItems
+            for (index, next) in [(2, 3), (shown.count - 1, shown.count - 2)] {
+                let target = shown[index]
+                browser.fileView?.select([target.key])
+                browser.deleteItems(nil)
+                check("deleting \(mode.title) selects the one next to it", browser.selected.map(\.key) == [shown[next].key])
+                await wait("moves it to Deleted") { self.onPhone("Deleted/\(target.name)") }
+                check("the selection stays", browser.selected.map(\.key) == [shown[next].key])
+                await pause(0.3)
+                browser.undoManagerForTest.undo()
+                await wait("⌘Z brings it back") { self.onPhone("DCIM/Camera/\(target.name)") }
+                await pause(0.6)
+            }
+        }
+        browser.setMode(.icons)
+
         // Moving to a folder that has been listed.
         await pause(1)
         let items = photos.prefix(4).compactMap { photo in browser.shownItems.first { $0.name == photo.name } }.map(DraggedItem.init)
