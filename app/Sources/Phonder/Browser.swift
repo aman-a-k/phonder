@@ -255,7 +255,7 @@ final class Browser: NSWindowController, NSWindowDelegate, NSMenuItemValidation,
         return order.sort(shown, foldersFirst: Preference.flag(Preference.foldersFirst))
     }
 
-    private var shownItems: [Node] { arrange(isSearching ? results : folder?.children ?? []) }
+    var shownItems: [Node] { arrange(isSearching ? results : folder?.children ?? []) }
 
     /// For the self-test.
     var shownCount: Int { shownItems.count }

@@ -43,6 +43,27 @@ final class Thumbnails {
         return memory.object(forKey: Self.key(node) as NSString)
     }
 
+    /// A picture file to look at until the real one arrives. It is as large as the real one would be
+    /// on screen, so that the Quick Look panel doesn't change size when they swap.
+    func standIn(for node: Node) -> URL? {
+        guard let small = cached(node)?.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
+        let real = max(node.pixels.width, node.pixels.height)
+        let longest = min(2400, real > 0 ? real : 2400)
+        let scale = max(1, longest / CGFloat(max(small.width, small.height)))
+        let (width, height) = (Int(CGFloat(small.width) * scale), Int(CGFloat(small.height) * scale))
+        guard let canvas = CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
+        else { return nil }
+        canvas.interpolationQuality = .medium
+        canvas.draw(small, in: CGRect(x: 0, y: 0, width: width, height: height))
+        guard let large = canvas.makeImage() else { return nil }
+        let file = folder.appendingPathComponent("stand-in-\(Self.key(node)).jpg")
+        try? FileManager.default.removeItem(at: file)
+        Self.write(large, to: file)
+        return FileManager.default.fileExists(atPath: file.path) ? file : nil
+    }
+
     /// Asks for a picture. Call the returned closure when it is no longer needed, for example
     /// because its row has scrolled away.
     func request(_ node: Node, then deliver: @escaping (NSImage?) -> Void) -> () -> Void {

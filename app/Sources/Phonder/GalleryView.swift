@@ -130,11 +130,17 @@ final class StageView: NSView {
                 player.player = AVPlayer(playerItem: AVPlayerItem(asset: loader.asset))
                 player.isHidden = false
                 picture.isHidden = true
-            } else if node.size < 60_000_000, let data = await PhoneFile.readAll(node), !Task.isCancelled,
+            } else if node.size < 60_000_000, let data = await Self.contents(of: node), !Task.isCancelled,
                       let image = await Self.decode(data), !Task.isCancelled {
                 picture.image = NSImage(cgImage: image, size: .zero)
             }
         }
+    }
+
+    /// Keeps small files for Quick Look, which is often opened next.
+    private static func contents(of node: Node) async -> Data? {
+        if let url = await LocalCopies.shared.prepare(node), let data = try? Data(contentsOf: url) { return data }
+        return await PhoneFile.readAll(node)
     }
 
     nonisolated private static func decode(_ data: Data) async -> CGImage? {

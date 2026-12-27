@@ -30,8 +30,42 @@ final class LocalCopies {
         return FileManager.default.fileExists(atPath: url.path) ? url : nil
     }
 
-    func fetch(_ node: Node, quiet: Bool = false) async -> URL? {
+    /// Files up to this size are copied ahead of time, in well under a second on most phones.
+    private static let smallFile: Int64 = 25_000_000
+    private var preparing: [String: Task<URL?, Never>] = [:]
+
+    static func isSmall(_ node: Node) -> Bool { !node.isFolder && node.size > 0 && node.size <= smallFile }
+
+    /// Copies a small file without showing progress. Works while a longer copy is running, and
+    /// asking twice for the same file reads it once.
+    func prepare(_ node: Node) async -> URL? {
         if let url = existing(node) { return url }
+        guard Self.isSmall(node) else { return nil }
+        let key = Thumbnails.key(node)
+        if let running = preparing[key] { return await running.value }
+        let url = location(of: node)
+        let task = Task { () -> URL? in
+            guard let data = await PhoneFile.readAll(node) else { return nil }
+            return await Self.save(data, to: url) ? url : nil
+        }
+        preparing[key] = task
+        let result = await task.value
+        preparing[key] = nil
+        return result
+    }
+
+    nonisolated private static func save(_ data: Data, to url: URL) async -> Bool {
+        do {
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try data.write(to: url, options: .atomic)
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    func fetch(_ node: Node, quiet: Bool = false) async -> URL? {
+        if let url = await prepare(node) { return url }
         let url = location(of: node)
         let result = await TransferCenter.shared.run(
             "Getting “\(node.name)” from the phone", symbol: "arrow.down.circle", op: "download",
@@ -112,12 +146,38 @@ final class Opener {
     }
 }
 
-/// Quick Look for phone files. A file is copied over the first time it is looked at.
+/// One file in the Quick Look panel. It starts as the small picture already on screen and becomes the
+/// real file once that has arrived from the phone.
+@MainActor
+final class PreviewItem: NSObject, @preconcurrency QLPreviewItem {
+    let node: Node
+    private(set) var isComplete: Bool
+    private var url: URL?
+
+    init(_ node: Node) {
+        self.node = node
+        url = LocalCopies.shared.existing(node)
+        isComplete = url != nil
+        super.init()
+        if url == nil { url = Thumbnails.shared.standIn(for: node) }
+    }
+
+    func complete(with url: URL) {
+        self.url = url
+        isComplete = true
+    }
+
+    /// Quick Look shows that it is loading while this is `nil`.
+    var previewItemURL: URL! { url }
+    var previewItemTitle: String! { node.name }
+}
+
+/// Quick Look for phone files.
 @MainActor
 final class QuickLook: NSObject, QLPreviewPanelDataSource, QLPreviewPanelDelegate {
     static let shared = QuickLook()
 
-    private var urls: [URL] = []
+    private var items: [PreviewItem] = []
     private var fetching: Task<Void, Never>?
     weak var browser: Browser?
 
@@ -132,10 +192,18 @@ final class QuickLook: NSObject, QLPreviewPanelDataSource, QLPreviewPanelDelegat
         load(nodes, open: true)
     }
 
-    /// Follows the selection while the panel is open.
+    /// Follows the selection while the panel is open, and otherwise gets ready for the space bar.
     func selectionChanged(_ nodes: [Node], in browser: Browser) {
-        guard isOpen, self.browser === browser else { return }
-        load(nodes, open: false)
+        if isOpen {
+            if self.browser === browser { load(nodes, open: false) }
+            return
+        }
+        fetching?.cancel()
+        guard nodes.count == 1, LocalCopies.isSmall(nodes[0]) else { return }
+        fetching = Task {
+            try? await Task.sleep(nanoseconds: 120_000_000)
+            if !Task.isCancelled { _ = await LocalCopies.shared.prepare(nodes[0]) }
+        }
     }
 
     private func load(_ nodes: [Node], open: Bool) {
@@ -143,26 +211,47 @@ final class QuickLook: NSObject, QLPreviewPanelDataSource, QLPreviewPanelDelegat
         fetching?.cancel()
         guard !files.isEmpty else {
             // A folder was selected: don't leave the previous file showing.
-            urls = []
+            items = []
             if !open { QLPreviewPanel.shared().reloadData() }
             return
         }
+        let wanted = files.map(PreviewItem.init)
+        items = wanted
+        guard let panel = QLPreviewPanel.shared() else { return }
+        let hasControl = panel.dataSource === self
+        if open { panel.makeKeyAndOrderFront(nil) }
+        // A panel that is just opening asks for its items by itself.
+        if hasControl {
+            panel.reloadData()
+            panel.currentPreviewItemIndex = 0
+        }
         fetching = Task {
             // A quick run through the arrow keys shouldn't copy every file on the way.
-            if !open { try? await Task.sleep(nanoseconds: 200_000_000) }
-            var ready: [URL] = []
-            for node in files {
+            if !open, wanted.contains(where: { !$0.isComplete }) { try? await Task.sleep(nanoseconds: 120_000_000) }
+            for item in wanted where !item.isComplete {
                 if Task.isCancelled { return }
-                if let url = await LocalCopies.shared.fetch(node, quiet: !open) { ready.append(url) }
+                guard let url = await LocalCopies.shared.fetch(item.node, quiet: !open) else { continue }
+                if Task.isCancelled { return }
+                item.complete(with: url)
+                // Quick Look waits in the run loop for a file to load. Inside a task that would block
+                // the main queue its answer comes through, and freeze the app until it gives up.
+                RunLoop.main.perform(inModes: [.common]) {
+                    MainActor.assumeIsolated {
+                        guard self.isOpen, self.items.contains(where: { $0 === item }) else { return }
+                        if panel.currentPreviewItem === item { panel.refreshCurrentPreviewItem() }
+                    }
+                }
             }
-            guard !Task.isCancelled, !ready.isEmpty else { return }
-            urls = ready
-            guard let panel = QLPreviewPanel.shared() else { return }
-            if open { panel.makeKeyAndOrderFront(nil) }
-            if panel.dataSource === self {
-                panel.reloadData()
-                panel.currentPreviewItemIndex = 0
-            }
+            if wanted.count == 1 { await prepareNeighbours(of: wanted[0].node) }
+        }
+    }
+
+    /// The next and previous files are the likeliest to be looked at next.
+    private func prepareNeighbours(of node: Node) async {
+        guard let around = browser?.shownItems, let index = around.firstIndex(where: { $0.key == node.key }) else { return }
+        for next in [index + 1, index - 1] where around.indices.contains(next) {
+            if Task.isCancelled { return }
+            _ = await LocalCopies.shared.prepare(around[next])
         }
     }
 
@@ -181,15 +270,38 @@ final class QuickLook: NSObject, QLPreviewPanelDataSource, QLPreviewPanelDelegat
         panel.delegate = nil
     }
 
-    func numberOfPreviewItems(in panel: QLPreviewPanel!) -> Int { urls.count }
+    func numberOfPreviewItems(in panel: QLPreviewPanel!) -> Int { items.count }
 
-    func previewPanel(_ panel: QLPreviewPanel!, previewItemAt index: Int) -> QLPreviewItem! {
-        urls[index] as NSURL
+    func previewPanel(_ panel: QLPreviewPanel!, previewItemAt index: Int) -> QLPreviewItem! { items[index] }
+
+    /// The panel grows out of the file's icon and shrinks back into it.
+    func previewPanel(_ panel: QLPreviewPanel!, sourceFrameOnScreenFor item: QLPreviewItem!) -> NSRect {
+        guard let item = item as? PreviewItem, let icon = icon(of: item.node), let window = icon.window else { return .zero }
+        return window.convertToScreen(icon.convert(icon.pictureFrame, to: nil))
+    }
+
+    func previewPanel(
+        _ panel: QLPreviewPanel!, transitionImageFor item: QLPreviewItem!, contentRect: UnsafeMutablePointer<NSRect>!
+    ) -> Any! {
+        (item as? PreviewItem).flatMap { icon(of: $0.node)?.image }
+    }
+
+    private func icon(of node: Node) -> FileIconView? {
+        func search(_ view: NSView) -> FileIconView? {
+            if let icon = view as? FileIconView {
+                return icon.node?.key == node.key && !icon.visibleRect.isEmpty ? icon : nil
+            }
+            for sub in view.subviews where !sub.isHidden {
+                if let found = search(sub) { return found }
+            }
+            return nil
+        }
+        return browser?.fileView.flatMap { search($0.view) }
     }
 
     /// Arrow keys keep moving through the folder behind the panel.
     func previewPanel(_ panel: QLPreviewPanel!, handle event: NSEvent!) -> Bool {
-        guard event.type == .keyDown, urls.count <= 1, let view = browser?.focusTarget else { return false }
+        guard event.type == .keyDown, items.count <= 1, let view = browser?.focusTarget else { return false }
         guard [123, 124, 125, 126].contains(event.keyCode) else { return false }
         view.keyDown(with: event)
         return true

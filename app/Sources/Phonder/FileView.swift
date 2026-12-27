@@ -140,6 +140,7 @@ extension NSTableView {
 /// A file's icon, replaced by a picture of its contents once that has been read from the phone.
 final class FileIconView: NSImageView {
     private var cancel: (() -> Void)?
+    private(set) var node: Node?
     private(set) var showsPicture = false
     var onPicture: (() -> Void)?
 
@@ -157,6 +158,7 @@ final class FileIconView: NSImageView {
 
     func show(_ node: Node) {
         clear()
+        self.node = node
         image = node.icon
         cancel = Thumbnails.shared.request(node) { [weak self] picture in
             guard let self, let picture else { return }
@@ -169,8 +171,17 @@ final class FileIconView: NSImageView {
     func clear() {
         cancel?()
         cancel = nil
+        node = nil
         showsPicture = false
         image = nil
+    }
+
+    /// Where the picture itself is drawn, without the empty space around it.
+    var pictureFrame: NSRect {
+        guard let size = image?.size, size.width > 0, size.height > 0 else { return bounds }
+        let scale = min(bounds.width / size.width, bounds.height / size.height)
+        let (width, height) = (size.width * scale, size.height * scale)
+        return NSRect(x: bounds.midX - width / 2, y: bounds.midY - height / 2, width: width, height: height)
     }
 
     // Clicks belong to the row or tile that holds the icon.

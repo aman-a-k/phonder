@@ -210,14 +210,29 @@ final class SelfTest {
     /// The name of the file the Quick Look panel is showing.
     private var previewed: String? {
         guard QuickLook.shared.isOpen else { return nil }
-        return (QLPreviewPanel.shared().currentPreviewItem?.previewItemURL ?? nil)?.lastPathComponent
+        guard let item = QLPreviewPanel.shared().currentPreviewItem as? PreviewItem, item.isComplete else { return nil }
+        return item.previewItemURL.lastPathComponent
     }
 
-    /// Types a key into the file list, the way the keyboard does.
-    private func type(_ keyCode: UInt16) {
+    /// Types a key into the file list, the way the keyboard does. Returns how long the app was busy.
+    @discardableResult
+    private func type(_ keyCode: UInt16) async -> TimeInterval {
         guard let raw = CGEvent(keyboardEventSource: nil, virtualKey: keyCode, keyDown: true),
-              let event = NSEvent(cgEvent: raw) else { return check("types key \(keyCode)", false) }
-        browser.focusTarget?.keyDown(with: event)
+              let event = NSEvent(cgEvent: raw) else {
+            check("types key \(keyCode)", false)
+            return 0
+        }
+        // From the run loop, because real keys don't arrive inside a task either.
+        return await withCheckedContinuation { done in
+            RunLoop.main.perform(inModes: [.common]) {
+                MainActor.assumeIsolated {
+                    let start = Date()
+                    self.browser.focusTarget?.keyDown(with: event)
+                    done.resume(returning: Date().timeIntervalSince(start))
+                }
+            }
+            CFRunLoopWakeUp(CFRunLoopGetMain())
+        }
     }
 
     private func quickLook(_ camera: Node, _ photos: [Node]) async {
@@ -228,24 +243,40 @@ final class SelfTest {
             await pause(0.4)
             browser.fileView?.select([photos[1].key])
             browser.focusFiles()
-            type(49)
+            if mode == .list {
+                // The first look, with nothing copied yet, must not wait for the phone.
+                try? FileManager.default.removeItem(at: LocalCopies.shared.location(of: photos[1]).deletingLastPathComponent())
+                let took = await type(49)
+                let item = QLPreviewPanel.shared().currentPreviewItem as? PreviewItem
+                check("the preview opens at once (\(Int(took * 1000)) ms)", QuickLook.shared.isOpen && took < 0.3)
+                check("it starts with the small picture", item?.isComplete == false && item?.previewItemURL != nil)
+            } else {
+                await type(49)
+            }
             await wait("space previews the photo as \(mode)") { self.previewed == photos[1].name }
             if mode == .icons {
                 await photograph("10-quicklook", QLPreviewPanel.shared())
                 browser.fileView?.select([photos[2].key])
                 browser.selectionChanged()
                 await wait("the preview follows the selection") { self.previewed == photos[2].name }
+                let next = browser.shownItems.firstIndex { $0.key == photos[2].key }.map { $0 + 1 }
+                if let next, browser.shownItems.indices.contains(next) {
+                    await wait("gets the next file ready") { LocalCopies.shared.existing(self.browser.shownItems[next]) != nil }
+                }
             }
-            type(49)
+            await type(49)
             await wait("space closes the preview as \(mode)") { !QuickLook.shared.isOpen }
         }
         if let video = camera.children?.first(where: { $0.name.hasSuffix(".mp4") }) {
             browser.fileView?.select([video.key])
-            type(49)
+            await type(49)
             await wait("space previews a video") { self.previewed == video.name }
-            type(49)
+            await type(49)
             await wait("space closes the video") { !QuickLook.shared.isOpen }
         }
+        try? FileManager.default.removeItem(at: LocalCopies.shared.location(of: photos[0]).deletingLastPathComponent())
+        browser.fileView?.select([photos[0].key])
+        await wait("gets a selected photo ready") { LocalCopies.shared.existing(photos[0]) != nil }
     }
 
     /// AppKit looks at the physical key as well as the character.
