@@ -553,14 +553,47 @@ final class Browser: NSWindowController, NSWindowDelegate, NSMenuItemValidation,
         Task { await reveal(await FileActions.duplicate(items, in: folder), in: folder) }
     }
 
-    @objc func deleteItems(_ sender: Any?) { delete(asking: true) }
+    /// Moves the selection to the Deleted folder at once. What is in there already is deleted for good.
+    @objc func deleteItems(_ sender: Any?) {
+        let nodes = FileActions.topmost(selected).filter { !$0.isRoot }
+        guard !nodes.isEmpty else { return }
+        if nodes.contains(where: Deleted.holds) { return deleteImmediately(sender) }
+        // The items leave the window right away. Reloading brings back any that couldn't be moved.
+        let gone = Set(nodes.map(\.key))
+        for node in nodes { node.parent?.children?.removeAll { gone.contains($0.key) } }
+        results.removeAll { gone.contains($0.key) }
+        refreshView()
+        Task {
+            let handles = await Deleted.add(nodes)
+            if !isSearching { reloadVisible() } else if handles.count < nodes.count { search() }
+            let root = nodes[0].trail[0]
+            if nodes.allSatisfy({ $0.key.storage == root.key.storage }),
+               let folder = root.children?.first(where: Deleted.isFolder) {
+                canUndoMove(of: nodes.map(DraggedItem.init), now: handles, in: folder)
+            }
+        }
+    }
+
+    @objc func putBack(_ sender: Any?) {
+        let nodes = selected
+        Task {
+            await Deleted.putBack(nodes)
+            reloadVisible()
+        }
+    }
+
+    @objc func emptyDeleted(_ sender: Any?) {
+        guard let phone = phone ?? PhoneStore.shared.phones.first else { return }
+        Task {
+            await Deleted.empty(phone)
+            reloadVisible()
+        }
+    }
 
     /// Finder's Option-Command-Delete.
-    @objc func deleteWithoutAsking(_ sender: Any?) { delete(asking: false) }
-
-    private func delete(asking: Bool) {
+    @objc func deleteImmediately(_ sender: Any?) {
         let nodes = selected
-        guard !nodes.isEmpty, !asking || FileActions.confirmDelete(nodes) else { return }
+        guard !nodes.isEmpty, FileActions.confirmDelete(nodes) else { return }
         Task {
             await FileActions.delete(nodes)
             let gone = Set(nodes.map(\.key))
@@ -712,6 +745,8 @@ final class Browser: NSWindowController, NSWindowDelegate, NSMenuItemValidation,
         case #selector(togglePathBar): item.title = Preference.flag(Preference.showPathBar) ? "Hide Path Bar" : "Show Path Bar"
         case #selector(togglePreview): item.title = Preference.flag(Preference.showPreview) ? "Hide Preview" : "Show Preview"
         case #selector(toggleStatusBar): item.title = Preference.flag(Preference.showStatusBar) ? "Hide Status Bar" : "Show Status Bar"
+        case #selector(deleteItems):
+            item.title = selected.contains(where: Deleted.holds) ? "Delete Immediately…" : "Move to Deleted"
         case #selector(goToFavorite):
             return (phone ?? PhoneStore.shared.phones.first)?.favorites.contains { $0.title == item.title } ?? false
         default: break
@@ -734,12 +769,14 @@ final class Browser: NSWindowController, NSWindowDelegate, NSMenuItemValidation,
         case #selector(pasteMoving):
             return writable && NSPasteboard.general.availableType(from: [.phoneItem]) != nil
         case #selector(renameItem): return nodes.count == 1
+        case #selector(putBack): return !nodes.isEmpty && nodes.allSatisfy(Deleted.isTopItem)
+        case #selector(emptyDeleted): return PhoneStore.shared.phones.contains { $0.state == .ready }
         case #selector(openInNewTab): return nodes.contains(where: \.isFolder)
         case #selector(previewItems): return nodes.contains { !$0.isFolder }
         case #selector(biggerIcons), #selector(smallerIcons): return folder != nil && mode == .icons
         case #selector(showEnclosingInNewWindow): return folder?.parent != nil
         case #selector(goToStorage): return PhoneStore.shared.phones.first?.roots.isEmpty == false
-        case #selector(openItem), #selector(duplicateItems), #selector(deleteItems), #selector(deleteWithoutAsking), #selector(saveToMac),
+        case #selector(openItem), #selector(duplicateItems), #selector(deleteItems), #selector(deleteImmediately), #selector(saveToMac),
              #selector(saveToMacAs), #selector(copy(_:)), #selector(deselectEverything):
             return !nodes.isEmpty
         case #selector(getInfo), #selector(refreshFolder), #selector(ejectPhone), #selector(addToSidebar), #selector(find),
@@ -760,6 +797,10 @@ final class Browser: NSWindowController, NSWindowDelegate, NSMenuItemValidation,
         }
         let nodes = selected
         if nodes.isEmpty {
+            if let folder, Deleted.holds(folder) {
+                add("Empty Deleted…", #selector(emptyDeleted))
+                menu.addItem(.separator())
+            }
             add("New Folder", #selector(newFolder))
             add("Copy Files from Mac…", #selector(addFromMac))
             menu.addItem(.separator())
@@ -788,7 +829,12 @@ final class Browser: NSWindowController, NSWindowDelegate, NSMenuItemValidation,
         add("Copy", #selector(copy(_:)))
         if nodes.count == 1, nodes[0].isFolder { add("Add to Sidebar", #selector(addToSidebar)) }
         menu.addItem(.separator())
-        add("Delete Immediately…", #selector(deleteItems))
+        if nodes.contains(where: Deleted.holds) {
+            if nodes.allSatisfy(Deleted.isTopItem) { add("Put Back", #selector(putBack)) }
+            add("Delete Immediately…", #selector(deleteImmediately))
+        } else {
+            add("Move to Deleted", #selector(deleteItems))
+        }
         return menu
     }
 
@@ -901,7 +947,7 @@ extension Browser: NSToolbarDelegate {
         case .newFolder: return button("New Folder", "folder.badge.plus", #selector(newFolder))
         case .save:
             return button("Save to Mac", "square.and.arrow.down", #selector(saveToMac), tip: "Copy the selected items to this Mac")
-        case .delete: return button("Delete", "trash", #selector(deleteItems), tip: "Delete the selected items from the phone")
+        case .delete: return button("Delete", "trash", #selector(deleteItems), tip: "Move the selected items to the Deleted folder")
         case .search:
             let item = NSSearchToolbarItem(itemIdentifier: id)
             item.searchField.target = self

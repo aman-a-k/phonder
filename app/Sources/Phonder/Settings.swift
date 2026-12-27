@@ -54,7 +54,7 @@ struct SettingsView: View {
             }
             Toggle("Keep folders on top when sorting", isOn: $foldersFirst)
             Toggle("Show hidden files", isOn: $showHidden)
-            Toggle("Ask before deleting", isOn: $confirmDelete)
+            Toggle("Ask before deleting for good", isOn: $confirmDelete)
         }
         .formStyle(.grouped)
         .frame(width: 440)

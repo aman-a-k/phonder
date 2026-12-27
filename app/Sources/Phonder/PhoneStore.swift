@@ -208,6 +208,11 @@ final class PhoneStore {
                 }
             }
         }
+        for storage in phone.roots {
+            guard let node = await resolve(Deleted.name, from: storage) else { continue }
+            found.append(Favorite(title: storage === root ? Deleted.name : "\(Deleted.name) (\(storage.name))",
+                                  symbol: "trash", node: node))
+        }
         for path in UserDefaults.standard.stringArray(forKey: addedKey(phone)) ?? [] {
             guard let split = path.firstIndex(of: "/"), let index = Int(path[..<split]),
                   phone.roots.indices.contains(index),

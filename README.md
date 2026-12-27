@@ -23,9 +23,23 @@ Phonder isn't notarized by Apple, so macOS blocks it once. Drag it to Applicatio
 
 Phonder says so if the phone is only charging, is locked, or is in use by another app.
 
+## Deleting
+
+Phones have no Trash over USB, so ⌘⌫ moves items to a folder named **Deleted** on the phone, without asking. They keep
+using space there until you empty it.
+
+| Keys | |
+| --- | --- |
+| ⌘⌫ | Move to Deleted. In the Deleted folder: delete for good |
+| ⌘Z | Undo the move |
+| ⇧⌘⌫ | Empty the Deleted folder |
+| ⌥⌘⌫ | Delete immediately, without moving to Deleted |
+
+Right-click an item in Deleted and choose **Put Back** to return it to where it was.
+
 ## What it can't do
 
-- Undo a delete. Phones have no Trash over USB.
+- Undo **Delete Immediately** or **Empty Deleted**. Phones have no Trash over USB.
 - Open `Android/data` and `Android/obb`. Android keeps them private from every USB app.
 - Paste into Finder. Drag items there or use **Save to Mac** (⌘S) instead.
 - Connect over Wi-Fi.

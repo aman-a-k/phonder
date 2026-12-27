@@ -100,6 +100,8 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         switch row.content {
         case .favorite(let favorite) where favorite.path != nil:
             menu.addItem(ActionItem("Remove from Sidebar") { PhoneStore.shared.removeFavorite(favorite) })
+        case .favorite(let favorite) where Deleted.isFolder(favorite.node):
+            menu.addItem(ActionItem("Empty Deleted…") { [weak self] in self?.browser?.emptyDeleted(nil) })
         case .phone(let phone):
             menu.addItem(ActionItem("Eject “\(phone.name)”") { PhoneStore.shared.eject(phone) })
             menu.addItem(ActionItem("Reconnect") { PhoneStore.shared.reconnect(phone) })

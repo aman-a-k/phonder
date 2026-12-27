@@ -119,6 +119,7 @@ final class SelfTest {
 
         await editing()
         await copying()
+        await deleting()
         await shortcuts()
         await searching()
         await history()
@@ -148,6 +149,63 @@ final class SelfTest {
                 check("deletes it \(mode.title)", !onPhone("Documents/Made \(mode.title)"))
             }
         }
+    }
+
+    private func deleting() async {
+        let top = phone.appendingPathComponent("Documents")
+        for name in ["Bin me.txt", "Bin/me.txt", "Again.txt"] {
+            let file = top.appendingPathComponent(name)
+            try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? Data("one".utf8).write(to: file)
+        }
+        await pause(1.5)
+        guard let documents = await node("Documents") else { return check("finds Documents", false) }
+        browser.setMode(.icons)
+        browser.go(to: documents)
+        await pause(1)
+        let items = browser.shownItems.filter { ["Bin me.txt", "Bin", "Again.txt"].contains($0.name) }
+        check("lists the files to delete", items.count == 3)
+        // Quick presses, before the Deleted folder exists.
+        let backspace = String(UnicodeScalar(NSBackspaceCharacter)!)
+        for item in items {
+            browser.fileView?.select([item.key])
+            await press(backspace, wait: 0.05)
+            check("⌘⌫ takes “\(item.name)” away at once", !browser.shownItems.contains { $0.key == item.key })
+        }
+        await wait("⌘⌫ moves to Deleted") {
+            self.onPhone("Deleted/Bin me.txt") && self.onPhone("Deleted/Bin/me.txt") && self.onPhone("Deleted/Again.txt")
+        }
+        check("nothing is left behind", !onPhone("Documents/Bin me.txt") && !onPhone("Documents/Bin") && !onPhone("Deleted 2"))
+        await wait("Deleted is in the sidebar") {
+            PhoneStore.shared.phones.first?.favorites.contains { $0.title == Deleted.name } == true
+        }
+        await pause(1)
+        await press("z")
+        await wait("⌘Z brings the last one back") { self.onPhone("Documents/\(items[2].name)") }
+
+        // The same name again gets a number, and goes back under its own name.
+        try? Data("two".utf8).write(to: top.appendingPathComponent("Bin me.txt"))
+        await pause(1.5)
+        _ = await node("Documents")
+        if let second = documents.children?.first(where: { $0.name == "Bin me.txt" }) { _ = await Deleted.add([second]) }
+        check("keeps both when the name is taken", onPhone("Deleted/Bin me.txt") && onPhone("Deleted/Bin me 2.txt"))
+        guard let bin = await node("Deleted") else { return check("finds Deleted", false) }
+        browser.go(to: bin)
+        await pause(0.8)
+        await photograph("11-deleted")
+        if let second = bin.children?.first(where: { $0.name == "Bin me 2.txt" }) {
+            browser.fileView?.select([second.key])
+            browser.putBack(nil)
+            await wait("puts it back under its own name") {
+                (try? String(contentsOf: top.appendingPathComponent("Bin me.txt"), encoding: .utf8)) == "two"
+            }
+        }
+        await pause(1)
+        await press(backspace, [.command, .shift])
+        await wait("⇧⌘⌫ empties Deleted") {
+            (try? FileManager.default.contentsOfDirectory(atPath: self.phone.appendingPathComponent("Deleted").path))?.isEmpty == true
+        }
+        check("emptying leaves other files alone", onPhone("Documents/Bin me.txt") && onPhone("Documents/\(items[2].name)"))
     }
 
     private func copying() async {
@@ -299,18 +357,18 @@ final class SelfTest {
     /// AppKit looks at the physical key as well as the character.
     private static let keyCodes: [String: UInt16] = [
         "a": 0, "h": 4, "z": 6, "c": 8, "v": 9, "1": 18, "2": 19, "3": 20, "4": 21, "]": 30, "o": 31, "[": 33, "p": 35,
-        "l": 37, String(UnicodeScalar(NSDownArrowFunctionKey)!): 125, String(UnicodeScalar(NSUpArrowFunctionKey)!): 126,
+        "l": 37, String(UnicodeScalar(NSBackspaceCharacter)!): 51, String(UnicodeScalar(NSDownArrowFunctionKey)!): 125, String(UnicodeScalar(NSUpArrowFunctionKey)!): 126,
     ]
 
     /// Presses a shortcut through the menu bar.
-    private func press(_ key: String, _ modifiers: NSEvent.ModifierFlags = .command) async {
+    private func press(_ key: String, _ modifiers: NSEvent.ModifierFlags = .command, wait: Double = 0.7) async {
         // Built from the physical key, so that macOS fills in the characters as it does for real typing.
         let raw = Self.keyCodes[key].flatMap { CGEvent(keyboardEventSource: nil, virtualKey: $0, keyDown: true) }
         raw?.flags = CGEventFlags(rawValue: UInt64(modifiers.rawValue))
         let event = raw.flatMap(NSEvent.init(cgEvent:))
         let used = event.map { NSApp.mainMenu?.performKeyEquivalent(with: $0) ?? false } ?? false
         if !used { check("\(event.map(\.description) ?? key) is used", false) }
-        await pause(0.7)
+        await pause(wait)
     }
 
     private func shortcuts() async {

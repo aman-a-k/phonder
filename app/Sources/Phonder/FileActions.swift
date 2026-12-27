@@ -139,16 +139,39 @@ enum FileActions {
     }
 
     static func confirmDelete(_ nodes: [Node]) -> Bool {
+        confirm(nodes.count == 1
+            ? "Are you sure you want to delete “\(nodes[0].name)”?"
+            : "Are you sure you want to delete the \(nodes.count) selected items?", button: "Delete")
+    }
+
+    /// Asks before something is deleted for good.
+    static func confirm(_ question: String, button: String) -> Bool {
         guard Preference.flag(Preference.confirmDelete), Problems.log == nil else { return true }
         let alert = NSAlert()
-        alert.messageText = nodes.count == 1
-            ? "Are you sure you want to delete “\(nodes[0].name)”?"
-            : "Are you sure you want to delete the \(nodes.count) selected items?"
-        alert.informativeText = "Phones have no Trash for this, so it is deleted immediately. You can’t undo this action."
+        alert.messageText = question
+        alert.informativeText = "This deletes it from the phone immediately. You can’t undo this action."
         alert.alertStyle = .warning
-        alert.addButton(withTitle: "Delete").hasDestructiveAction = true
+        alert.addButton(withTitle: button).hasDestructiveAction = true
         alert.addButton(withTitle: "Cancel")
         return alert.runModal() == .alertFirstButtonReturn
+    }
+
+    /// Moves items without asking anything. A name that is taken gets a number.
+    /// `arrived` is called for each item with the name it has now.
+    static func moveKeepingBoth(_ nodes: [Node], to folder: Node, arrived: (Node, String) -> Void) async -> [UInt64] {
+        guard let phone = nodes.first?.key.phone else { return [] }
+        let result = await TransferCenter.shared.run(
+            title("Moving", nodes.map(\.name), to: folder.name), symbol: "folder", op: "relocate",
+            ["phone": phone, "to": folder.place, "copy": false, "clash": Clash.keepBoth.rawValue,
+             "items": nodes.map(\.reference)]
+        )
+        let names = Dictionary((result?.list("moved") ?? []).map { ($0.id("from"), $0.text("name")) },
+                               uniquingKeysWith: { a, _ in a })
+        for node in nodes {
+            if let name = names[node.key.handle] { arrived(node, name) }
+        }
+        finished(on: phone)
+        return handles(result)
     }
 
     static func delete(_ nodes: [Node]) async {

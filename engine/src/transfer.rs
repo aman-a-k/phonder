@@ -626,6 +626,8 @@ pub async fn relocate(
     let mut siblings = Siblings::of(&storage, to.folder, job).await?;
     let same_phone = from.id == target.id;
     let (mut added, mut failed, mut relay) = (Vec::new(), Vec::new(), Vec::new());
+    // The name each item has now, by the handle it had before.
+    let mut moved = Vec::new();
 
     for (n, item) in items.iter().enumerate() {
         job.check()?;
@@ -650,7 +652,7 @@ pub async fn relocate(
             continue;
         }
         // The phone can do it by itself unless folders have to be merged or a copy needs a new name.
-        if same_phone && (old.is_none() || !(copy || both_folders)) {
+        if same_phone && (old.is_none() || !(copy || both_folders && choice != Clash::KeepBoth)) {
             let done = if copy {
                 storage_copy(&source, &info, to).await.map_err(Fail::from)
             } else {
@@ -660,6 +662,7 @@ pub async fn relocate(
                 Ok(handle) => {
                     added.push(handle.0);
                     if let Ok(now) = storage.get_object_info(handle).await {
+                        moved.push(json!({ "from": item.handle, "name": now.filename }));
                         siblings.add(now);
                     }
                     continue;
@@ -682,6 +685,11 @@ pub async fn relocate(
                 if !copy && problems.is_empty() && !arrived.is_empty() && !result["skipped"].as_bool().unwrap_or(false) {
                     from.storage(item.storage)?.delete(info.handle).await?;
                 }
+                if let Some(handle) = arrived.first().and_then(Value::as_u64) {
+                    if let Ok(now) = storage.get_object_info(ObjectHandle(handle)).await {
+                        moved.push(json!({ "from": item.handle, "name": now.filename }));
+                    }
+                }
                 added.extend(arrived.iter().filter_map(Value::as_u64));
                 failed.extend(problems);
             }
@@ -689,7 +697,7 @@ pub async fn relocate(
             Err(f) => failed.push(json!({ "name": info.filename, "message": f.message })),
         }
     }
-    Ok(json!({ "added": added, "failed": failed }))
+    Ok(json!({ "added": added, "failed": failed, "moved": moved }))
 }
 
 /// Moves an item without its data leaving the phone.

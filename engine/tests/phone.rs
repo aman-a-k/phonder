@@ -317,6 +317,25 @@ async fn moving_onto_a_folder_merges() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn moving_a_folder_can_keep_both() {
+    let rig = Rig::new("both", |p| {
+        write(p.join("Work/a.txt"), "new");
+        write(p.join("Box/Work/b.txt"), "b");
+    })
+    .await;
+    let (boxed, item) = (rig.at("Box").await, rig.item("Work").await);
+    let done = rig
+        .ask(json!({ "op": "relocate", "items": [item.clone()], "to": rig.place(boxed), "clash": "keepBoth" }))
+        .await
+        .unwrap()
+        .0;
+    assert_eq!(names(&rig.phone.join("Box/Work")), ["b.txt"]);
+    assert_eq!(names(&rig.phone.join("Box/Work 2")), ["a.txt"]);
+    assert_eq!(names(&rig.phone), ["Box"]);
+    assert_eq!(done["moved"], json!([{ "from": item["handle"], "name": "Work 2" }]));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn duplicates_like_finder() {
     let rig = Rig::new("dup", |p| {
         write(p.join("a.txt"), "a");
